@@ -33,6 +33,10 @@ pub struct ParentHint {
 }
 const NO_PARENT: u32 = u32::MAX;
 pub const NO_WRITER: u32 = u32::MAX;
+const _: () = {
+    assert!(NO_PARENT.wrapping_add(1) == 0);
+    assert!(NO_WRITER.wrapping_add(1) == 0);
+};
 pub const NO_FRAME: u32 = u32::MAX;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reissue {
@@ -55,28 +59,30 @@ impl Sample {
 }
 impl ParentHint {
     pub fn record(&self, frame: u32, slot: u32, version: u64) {
+        let encoded = frame.wrapping_add(1);
         if self.version.load(Ordering::Acquire) == version
-            && self.frame.load(Ordering::Acquire) == frame
+            && self.frame.load(Ordering::Acquire) == encoded
             && self.slot.load(Ordering::Acquire) == slot
         {
             return;
         }
-        self.frame.store(frame, Ordering::Release);
+        self.frame.store(encoded, Ordering::Release);
         self.slot.store(slot, Ordering::Release);
         self.version.store(version, Ordering::Release);
     }
     #[must_use]
     pub fn get(&self) -> Option<(u32, u32, u64)> {
-        let frame = self.frame.load(Ordering::Acquire);
-        if frame == NO_PARENT {
+        let raw = self.frame.load(Ordering::Acquire);
+        if raw == 0 {
             return None;
         }
+        let frame = raw.wrapping_sub(1);
         let slot = self.slot.load(Ordering::Acquire);
         let version = self.version.load(Ordering::Acquire);
         Some((frame, slot, version))
     }
     pub fn clear(&self) {
-        self.frame.store(NO_PARENT, Ordering::Release);
+        self.frame.store(0, Ordering::Release);
     }
 }
 const FIELD_STORE: Ordering = Ordering::Release;
@@ -108,10 +114,10 @@ impl BufferFrame {
             pid: AtomicU64::new(0),
             gsn: AtomicU64::new(0),
             on_disk: AtomicU64::new(0),
-            last_writer: AtomicU32::new(NO_WRITER),
+            last_writer: AtomicU32::new(0),
             writing: AtomicU32::new(0),
             parent: ParentHint {
-                frame: AtomicU32::new(NO_PARENT),
+                frame: AtomicU32::new(0),
                 slot: AtomicU32::new(0),
                 version: AtomicU64::new(0),
             },
@@ -147,10 +153,10 @@ impl BufferFrame {
     }
     #[must_use]
     pub fn last_writer(&self) -> u32 {
-        self.last_writer.load(FIELD_LOAD)
+        self.last_writer.load(FIELD_LOAD).wrapping_sub(1)
     }
     pub fn written_by(&self, worker: u32) {
-        self.last_writer.store(worker, FIELD_STORE);
+        self.last_writer.store(worker.wrapping_add(1), FIELD_STORE);
     }
     pub fn take_over(&self, source: &Self, between: impl FnOnce()) -> Result<(), State> {
         let Self { word: _, pid: _, gsn, on_disk, last_writer, writing, parent } = source;
@@ -160,7 +166,7 @@ impl BufferFrame {
         self.arrive(on_disk.load(FIELD_LOAD))?;
         between();
         self.modified(gsn.load(FIELD_LOAD));
-        self.written_by(last_writer.load(FIELD_LOAD));
+        self.last_writer.store(last_writer.load(FIELD_LOAD), FIELD_STORE);
         if let Some((frame, slot, version)) = parent.get() {
             self.parent.record(frame, slot, version);
         }
@@ -192,7 +198,7 @@ impl BufferFrame {
         Ok(())
     }
     pub fn arrive(&self, disk_gsn: u64) -> Result<(), State> {
-        self.last_writer.store(NO_WRITER, FIELD_STORE);
+        self.written_by(NO_WRITER);
         self.gsn.store(disk_gsn, FIELD_STORE);
         self.on_disk.store(disk_gsn, FIELD_STORE);
         self.transition(State::Loading, State::Hot, Reissue::Yes)

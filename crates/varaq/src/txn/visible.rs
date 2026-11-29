@@ -69,6 +69,16 @@ pub fn head_visible(
     commits: &Commits,
     deps: &mut Dependencies,
 ) -> Result<Seen, Error> {
+    head_visible_remembering(bytes, whole, reader, commits, deps, &mut None)
+}
+pub fn head_visible_remembering(
+    bytes: &[u8],
+    whole: bool,
+    reader: Reader,
+    commits: &Commits,
+    deps: &mut Dependencies,
+    remembered: &mut Option<(u16, u64, bool)>,
+) -> Result<Seen, Error> {
     let (writer, tx_ts, removed) = match tuple::decode_head(bytes)? {
         Some(tuple::Head::VisibleForAll) => return Ok(Seen::Value),
         Some(tuple::Head::Chained { writer, tx_ts }) => (writer, tx_ts, false),
@@ -81,7 +91,17 @@ pub fn head_visible(
     {
         return Err(Error::Corrupt);
     }
-    if !may_see(reader, WorkerId(usize::from(writer)), tx_ts, commits, deps)? {
+    let visible = match *remembered {
+        Some((last_writer, last_tx_ts, seen)) if last_writer == writer && last_tx_ts == tx_ts => {
+            seen
+        }
+        _ => {
+            let seen = may_see(reader, WorkerId(usize::from(writer)), tx_ts, commits, deps)?;
+            *remembered = Some((writer, tx_ts, seen));
+            seen
+        }
+    };
+    if !visible {
         return Ok(Seen::Behind);
     }
     Ok(if removed { Seen::Removed } else { Seen::Value })

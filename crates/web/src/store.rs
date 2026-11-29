@@ -106,12 +106,12 @@ impl Store {
         name: String,
         workers: u32,
         pool_pages: u32,
-        ring_bytes: u32,
+        log_bytes: u32,
     ) -> Result<Store, JsValue> {
         let root = opfs::root().await.map_err(|r| device_set(&r))?;
         let devices = opfs::acquire(&root, &name, true).await.map_err(|r| device_set(&r))?;
         let db = devices
-            .create(workers as usize, pool_pages as usize, ring_bytes as usize)
+            .create(workers as usize, pool_pages as usize, log_bytes as usize)
             .map_err(|r| device_set(&r))?;
         Ok(Self::over(db))
     }
@@ -140,6 +140,9 @@ impl Store {
     }
     pub fn scan(&self, from: &[u8], limit: u32) -> Result<js_sys::Array, JsValue> {
         self.autocommit(|t| rows(|visit| t.scan_limit(from, limit as usize, visit)))
+    }
+    pub fn checkpoint(&self) -> Result<(), JsValue> {
+        self.db.checkpoint().map_err(|e| engine(&e))
     }
     pub fn begin(&self) -> Result<f64, JsValue> {
         let worker = self.free_worker()?;

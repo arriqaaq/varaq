@@ -89,10 +89,6 @@ pub fn fault_span(
     let (Some(&(_, lo, _)), Some(&(_, last, _))) = (claimed.first(), claimed.last()) else {
         return Ok(0);
     };
-    thread_local! {
-        static SPAN : core::cell::Cell < Vec < u8 >> = const {
-        core::cell::Cell::new(Vec::new()) };
-    }
     let mut bytes = SPAN.with(core::cell::Cell::take);
     let len = (last + 1 - lo) * PAGE_SIZE;
     if bytes.len() < len {
@@ -136,34 +132,53 @@ fn load(pool: &Pool, store: &dyn PageStore, page: PageId) -> Result<u32, Error> 
     let Some(index) = pool.acquire(page) else {
         return Err(Error::Full { capacity: pool.len() });
     };
-    let mut bytes = [0_u8; PAGE_SIZE];
-    if let Err(e) = store.read(page, &mut bytes) {
-        release_frame(pool, index);
-        return Err(e);
+    let mut bytes = SPAN.with(core::cell::Cell::take);
+    if bytes.len() < PAGE_SIZE {
+        bytes.resize(PAGE_SIZE, 0);
     }
-    install(pool, index, page, &bytes)
+    bytes[..crate::page::checksum::COVERED_FROM].fill(0);
+    let outcome = match store.read(page, &mut bytes[..PAGE_SIZE]) {
+        Ok(()) => bytes[..PAGE_SIZE]
+            .try_into()
+            .map_err(|_| Error::Corrupt)
+            .and_then(|page_bytes: &[u8; PAGE_SIZE]| install(pool, index, page, page_bytes)),
+        Err(e) => {
+            release_frame(pool, index);
+            Err(e)
+        }
+    };
+    SPAN.with(|cell| cell.set(bytes));
+    outcome
+}
+thread_local! {
+    static SPAN : core::cell::Cell < Vec < u8 >> = const {
+    core::cell::Cell::new(Vec::new()) };
 }
 fn install(pool: &Pool, index: u32, page: PageId, bytes: &[u8; PAGE_SIZE]) -> Result<u32, Error> {
-    let node = Node::from_page_bytes(bytes);
-    if !node.is_well_formed() {
+    let Some(disk_gsn) = Node::check_page_bytes(bytes) else {
         release_frame(pool, index);
         return Err(Error::PageCorrupt { pid: page, stored: 0, computed: 0 });
-    }
+    };
     let Some(slot) = pool.slot(index) else {
         release_frame(pool, index);
         return Err(Error::Corrupt);
     };
-    let disk_gsn = node.gsn();
     let Some(mut guard) = latch_claimed(&slot.page) else {
         release_frame(pool, index);
         return Err(Error::Livelocked { attempts: crate::tree::RETRY_BOUND });
     };
-    guard.set(node);
-    drop(guard);
-    if slot.frame.arrive(disk_gsn).is_err() {
+    if !guard.set_bytes(bytes) {
+        drop(guard);
         release_frame(pool, index);
         return Err(Error::Corrupt);
     }
+    if slot.frame.arrive(disk_gsn).is_err() {
+        drop(guard);
+        release_frame(pool, index);
+        return Err(Error::Corrupt);
+    }
+    pool.restore_logged(index, page, disk_gsn);
+    drop(guard);
     Ok(index)
 }
 pub struct WorkerChannel {
@@ -279,17 +294,19 @@ fn finish(
             .try_into()
             .map_err(|_| Error::PageCorrupt { pid: page, stored: 0, computed: 0 })?;
         crate::page::checksum::verify(image, page)?;
-        let node = Node::from_page_bytes(image);
-        if !node.is_well_formed() {
+        let Some(disk_gsn) = Node::check_page_bytes(image) else {
             return Err(Error::PageCorrupt { pid: page, stored: 0, computed: 0 });
-        }
+        };
         let slot = pool.slot(frame).ok_or(Error::Corrupt)?;
-        let disk_gsn = node.gsn();
-        latch_claimed(&slot.page)
-            .ok_or(Error::Livelocked { attempts: crate::tree::RETRY_BOUND })?
-            .set(node);
+        let mut guard = latch_claimed(&slot.page)
+            .ok_or(Error::Livelocked { attempts: crate::tree::RETRY_BOUND })?;
+        if !guard.set_bytes(image) {
+            return Err(Error::Corrupt);
+        }
         slot.frame.arrive(disk_gsn).map_err(|_| Error::Corrupt)?;
         arrived = true;
+        pool.restore_logged(frame, page, disk_gsn);
+        drop(guard);
         name(page, frame, route)
     })();
     let table = pool.reads(page);

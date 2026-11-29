@@ -103,6 +103,7 @@ pub struct Logged {
     pub len: u32,
     pub segment: u32,
     pub kind: Kind,
+    pub unit: u16,
 }
 #[derive(Debug, Clone, Default)]
 pub struct Ring {
@@ -293,6 +294,38 @@ impl Reading {
         };
         if logs_a_page(header.kind) {
             let record = u32::try_from(self.ring.logged.len()).unwrap_or(u32::MAX);
+            let unit = if header.kind == Kind::Change {
+                const _: () = assert!(
+                    crate::wal::worker::compensation_for(crate::node::SEPARATE_ABOVE)
+                        <= u16::MAX as u64
+                );
+                let inline_new = payload::read_change_undo(body).is_ok_and(|u| {
+                    u.before.is_none()
+                        && entries.len() == 1
+                        && match entries[0].2 {
+                            payload::Change::Op(op_bytes) => {
+                                payload::read_op(op_bytes).is_ok_and(|op| {
+                                    crate::node::kept_inline(
+                                        crate::node::SEPARATE_ABOVE,
+                                        u.key.len(),
+                                        op.payload.len(),
+                                    )
+                                })
+                            }
+                            payload::Change::Image(_)
+                            | payload::Change::Run(_)
+                            | payload::Change::Retire(_) => false,
+                        }
+                });
+                let bytes = if inline_new {
+                    crate::wal::worker::COMPENSATION_BYTES
+                } else {
+                    crate::wal::worker::compensation_for(crate::node::SEPARATE_ABOVE)
+                };
+                u16::try_from(bytes).unwrap_or(u16::MAX)
+            } else {
+                0
+            };
             self.ring.logged.push(Logged {
                 at,
                 gsn: header.gsn,
@@ -300,6 +333,7 @@ impl Reading {
                 len: header.len,
                 segment: self.segment,
                 kind: header.kind,
+                unit,
             });
             let event = |first: u64, pages: u64, became| RunEvent {
                 worker,
@@ -756,6 +790,9 @@ fn redo_with(
                         Some(reads) => reads.read(store, pid, &mut buf)?,
                         None => store.read(pid, &mut buf),
                     };
+                    if let Err(e @ Error::StoreFull { .. }) = outcome {
+                        return Err(e);
+                    }
                     match outcome {
                         Ok(()) => {}
                         Err(Error::PageUnwritten { .. }) => break 'base Base::Unwritten,
@@ -816,11 +853,19 @@ fn redo_with(
             let readable = match *change {
                 payload::Change::Image(bytes) => payload::read_image(bytes).is_ok(),
                 payload::Change::Op(bytes) => {
-                    payload::read_op(bytes).is_ok()
-                        && (!next
-                            || pending.holds(item.page)
-                            || PageId::new(item.page)
-                                .is_ok_and(|pid| store.read(pid, &mut buf).is_ok()))
+                    if payload::read_op(bytes).is_err() {
+                        false
+                    } else if !next || pending.holds(item.page) {
+                        true
+                    } else if let Ok(pid) = PageId::new(item.page) {
+                        match store.read(pid, &mut buf) {
+                            Ok(()) => true,
+                            Err(e @ Error::StoreFull { .. }) => return Err(e),
+                            Err(_) => false,
+                        }
+                    } else {
+                        false
+                    }
                 }
                 payload::Change::Run(_) | payload::Change::Retire(_) => false,
             };
@@ -838,9 +883,17 @@ fn redo_with(
                 continue;
             }
             let Ok(pid) = PageId::new(item.page) else { continue };
-            if (change.is_op() && !pending.read(item.page, page) && store.read(pid, page).is_err())
-                || change.rebuild(page).is_err()
-            {
+            if change.is_op() && !pending.read(item.page, page) {
+                match store.read(pid, page) {
+                    Ok(()) => {}
+                    Err(e @ Error::StoreFull { .. }) => return Err(e),
+                    Err(_) => {
+                        held_back = true;
+                        break;
+                    }
+                }
+            }
+            if change.rebuild(page).is_err() {
                 held_back = true;
                 break;
             }
@@ -946,7 +999,7 @@ pub fn undo(analysis: &Analysis, tree: &crate::Tree) -> Result<usize, Error> {
 }
 fn undo_refused(e: Error) -> Error {
     match e {
-        Error::Device { .. } | Error::StoreFull { .. } => e,
+        Error::Device { .. } | Error::StoreFull { .. } | Error::Full { .. } => e,
         _ => Error::RecoveryFailed,
     }
 }
@@ -957,6 +1010,22 @@ pub struct Undone {
     pub runs: Vec<(u64, u64)>,
 }
 pub fn undo_counted(analysis: &Analysis, tree: &crate::Tree) -> Result<Undone, Error> {
+    undo_counted_inner(analysis, tree).map_err(|e| match e {
+        Error::RecoveryFailed => {
+            tree.wal().and_then(|wal| wal.poison_cause()).unwrap_or(Error::RecoveryFailed)
+        }
+        other => other,
+    })
+}
+struct ClearOwed<'a>(&'a crate::wal::worker::Wal, usize);
+impl Drop for ClearOwed<'_> {
+    fn drop(&mut self) {
+        for w in 0..self.1 {
+            self.0.seed_undo_owed(w, 0);
+        }
+    }
+}
+fn undo_counted_inner(analysis: &Analysis, tree: &crate::Tree) -> Result<Undone, Error> {
     let mut pending: Vec<(u64, u16, &Logged)> = Vec::new();
     for (worker, ring) in analysis.rings.iter().enumerate() {
         let worker = u16::try_from(worker).unwrap_or(u16::MAX);
@@ -976,6 +1045,18 @@ pub fn undo_counted(analysis: &Analysis, tree: &crate::Tree) -> Result<Undone, E
     let rings = analysis.log.rings()?;
     let reads = Payloads::reads(rings, analysis.rings.len());
     let mut payloads = Payloads::new(rings, &reads, crate::PAGE_SIZE);
+    let _clear_owed = tree.wal().map(|wal| {
+        let mut owed = vec![0_u64; analysis.rings.len()];
+        for &(_, worker, logged) in &pending {
+            if let Some(slot) = owed.get_mut(usize::from(worker)) {
+                *slot = slot.saturating_add(u64::from(logged.unit));
+            }
+        }
+        for (w, &sum) in owed.iter().enumerate() {
+            wal.seed_undo_owed(w, sum);
+        }
+        ClearOwed(wal, owed.len())
+    });
     let mut undone = Undone::default();
     for (_, worker, logged) in pending {
         let _bound = crate::wal::worker::bind(worker);
@@ -995,6 +1076,9 @@ pub fn undo_counted(analysis: &Analysis, tree: &crate::Tree) -> Result<Undone, E
                 false
             }
         };
+        if let Some(wal) = tree.wal() {
+            wal.release_undo_owed(usize::from(worker), u64::from(logged.unit));
+        }
         if restored {
             undone.restored += 1;
             if let Some((reference, kept)) = entry.before.and_then(crate::node::blob::of_token) {

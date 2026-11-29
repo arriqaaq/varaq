@@ -12,6 +12,13 @@ pub fn separates(line: usize, key_len: usize, value_len: usize) -> bool {
     entry > line && value_len >= line / 2 && entry <= DATA_BYTES
 }
 pub const SLOT_BYTES: usize = 12;
+#[must_use]
+pub fn kept_inline(line: usize, key_len: usize, value_len: usize) -> bool {
+    key_len
+        .checked_add(value_len)
+        .and_then(|n| n.checked_add(SLOT_BYTES))
+        .is_some_and(|entry| entry <= line && entry <= DATA_BYTES)
+}
 pub mod offsets {
     pub const CHECKSUM: usize = 0;
     pub const COUNT: usize = 4;
@@ -313,6 +320,24 @@ impl Node {
         node.prefix_len = shared_len(lower, upper) as u16;
         node
     }
+    #[allow(clippy::used_underscore_binding)]
+    pub(crate) fn reset_empty(&mut self, kind: u8, lower: &[u8], upper: &[u8]) {
+        self.checksum = 0;
+        self.count = 0;
+        self.space_used = 0;
+        self.data_offset = PAGE_SIZE as u16;
+        self.prefix_len = 0;
+        self.kind = kind;
+        self._pad = [0; 3];
+        self.lower_fence = Fence::default();
+        self.upper_fence = Fence::default();
+        self.upper = 0;
+        self.right = 0;
+        self.gsn = 0;
+        self.lower_fence = self.store(lower);
+        self.upper_fence = self.store(upper);
+        self.prefix_len = shared_len(lower, upper) as u16;
+    }
     #[must_use]
     pub fn blob_page(serial: u64, index: u64, bytes: &[u8]) -> Self {
         let mut page = [0_u8; PAGE_SIZE];
@@ -473,6 +498,104 @@ impl Node {
                 _ => false,
             }
         })
+    }
+    #[must_use]
+    pub fn check_page_bytes(bytes: &[u8; PAGE_SIZE]) -> Option<u64> {
+        let u16_at = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+        let u64_at = |at: usize| {
+            u64::from_le_bytes([
+                bytes[at],
+                bytes[at + 1],
+                bytes[at + 2],
+                bytes[at + 3],
+                bytes[at + 4],
+                bytes[at + 5],
+                bytes[at + 6],
+                bytes[at + 7],
+            ])
+        };
+        let count = u16_at(offsets::COUNT) as usize;
+        let space_used = u16_at(offsets::SPACE_USED) as usize;
+        let data_offset = u16_at(offsets::DATA_OFFSET) as usize;
+        let prefix_len = u16_at(offsets::PREFIX_LEN);
+        let kind = bytes[offsets::KIND];
+        let lower_offset = u16_at(offsets::LOWER_FENCE);
+        let lower_len = u16_at(offsets::LOWER_FENCE + 2);
+        let upper_offset = u16_at(offsets::UPPER_FENCE);
+        let upper_len = u16_at(offsets::UPPER_FENCE + 2);
+        let upper = u64_at(offsets::UPPER);
+        let right = u64_at(offsets::RIGHT);
+        let gsn = u64_at(offsets::GSN);
+        let slots_end = HEADER_BYTES + count * SLOT_BYTES;
+        if slots_end > data_offset || data_offset > PAGE_SIZE {
+            return None;
+        }
+        if prefix_len > lower_len {
+            return None;
+        }
+        let within = |offset: u16, len: u16| {
+            let o = offset as usize;
+            o >= HEADER_BYTES && o + len as usize <= PAGE_SIZE
+        };
+        if !within(lower_offset, lower_len) || !within(upper_offset, upper_len) {
+            return None;
+        }
+        let lower = &bytes[lower_offset as usize..lower_offset as usize + lower_len as usize];
+        let upper_fence = &bytes[upper_offset as usize..upper_offset as usize + upper_len as usize];
+        if prefix_len as usize != shared_len(lower, upper_fence) {
+            return None;
+        }
+        let leaf = match kind {
+            k if k == PageKind::Inner as u8 => false,
+            k if k == PageKind::Leaf as u8 => true,
+            k if k == PageKind::Value as u8 => {
+                if lower_len != 0 || upper_len != 0 || prefix_len != 0 || upper != 0 || right != 0 {
+                    return None;
+                }
+                false
+            }
+            k if k == PageKind::Blob as u8 => {
+                let ok = count == 0
+                    && lower_len == 0
+                    && upper_len == 0
+                    && prefix_len == 0
+                    && upper != 0
+                    && data_offset == HEADER_BYTES
+                    && space_used <= DATA_BYTES;
+                return ok.then_some(gsn);
+            }
+            _ => return None,
+        };
+        for raw in bytes[HEADER_BYTES..slots_end].as_chunks::<SLOT_BYTES>().0 {
+            let offset =
+                u16::from_le_bytes([raw[slot_layout::OFFSET.0], raw[slot_layout::OFFSET.0 + 1]]);
+            let key_len =
+                u16::from_le_bytes([raw[slot_layout::KEY_LEN.0], raw[slot_layout::KEY_LEN.0 + 1]]);
+            let payload_len = u16::from_le_bytes([
+                raw[slot_layout::PAYLOAD_LEN.0],
+                raw[slot_layout::PAYLOAD_LEN.0 + 1],
+            ]);
+            let flags =
+                u16::from_le_bytes([raw[slot_layout::FLAGS.0], raw[slot_layout::FLAGS.0 + 1]]);
+            if !within(offset, key_len.saturating_add(payload_len)) {
+                return None;
+            }
+            match flags {
+                0 => {}
+                flags::SEPARATED if leaf && separated::well_formed_len(payload_len as usize) => {
+                    let at = offset as usize + key_len as usize;
+                    if bytes[at..at + 8] == [0; 8] {
+                        return None;
+                    }
+                }
+                flags::BLOB if leaf && blob::well_formed_len(payload_len as usize) => {
+                    let at = offset as usize + key_len as usize;
+                    blob::decode(&bytes[at..at + payload_len as usize])?;
+                }
+                _ => return None,
+            }
+        }
+        Some(gsn)
     }
     #[must_use]
     pub fn free_space(&self) -> usize {

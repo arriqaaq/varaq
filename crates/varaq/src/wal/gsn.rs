@@ -18,9 +18,13 @@ impl Clock {
     }
     pub fn stamp(&self, page_gsn: u64) -> Option<u64> {
         self.observe(page_gsn);
-        self.now
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |now| now.checked_add(1))
-            .ok()
-            .map(|before| before + 1)
+        let mut now = self.now.load(Ordering::Acquire);
+        loop {
+            let next = now.checked_add(1)?;
+            match self.now.compare_exchange_weak(now, next, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => return Some(next),
+                Err(cur) => now = cur,
+            }
+        }
     }
 }

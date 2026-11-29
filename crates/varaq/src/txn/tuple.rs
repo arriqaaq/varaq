@@ -87,6 +87,15 @@ pub fn decode(stored: &[u8]) -> Result<Stored<'_>, Error> {
         Some(_) | None => Err(Error::Corrupt),
     }
 }
+pub fn value_of_visible(stored: &[u8]) -> Result<&[u8], Error> {
+    match stored.first() {
+        Some(&VISIBLE_FOR_ALL) => Ok(&stored[HEADER_BYTES..]),
+        Some(&CHAINED) if stored.len() >= CHAINED_HEADER_BYTES => {
+            Ok(&stored[CHAINED_HEADER_BYTES..])
+        }
+        _ => Err(Error::Corrupt),
+    }
+}
 #[must_use]
 pub const fn version_len_fits(removed: bool, len: usize) -> bool {
     if removed { len == CHAINED_HEADER_BYTES } else { len >= CHAINED_HEADER_BYTES }

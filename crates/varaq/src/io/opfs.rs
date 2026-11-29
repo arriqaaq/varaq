@@ -72,17 +72,25 @@ fn file_size(n: f64) -> std::io::Result<u64> {
 }
 fn thrown(e: &JsValue) -> String {
     if let Some(dom) = e.dyn_ref::<DomException>() {
+        if dom.code() == DomException::QUOTA_EXCEEDED_ERR {
+            return "QuotaExceededError".into();
+        }
         return dom.name();
     }
     if e.is_instance_of::<js_sys::TypeError>() {
         return "TypeError".into();
+    }
+    if let Some(name) = js_sys::Reflect::get(e, &"name".into()).ok().and_then(|v| v.as_string()) {
+        return name;
     }
     "Error".into()
 }
 #[must_use]
 pub fn kind_of(name: &str) -> std::io::ErrorKind {
     match name {
-        "QuotaExceededError" => std::io::ErrorKind::QuotaExceeded,
+        "QuotaExceededError" | "NS_ERROR_DOM_QUOTA_REACHED" | "QUOTA_EXCEEDED_ERR" => {
+            std::io::ErrorKind::QuotaExceeded
+        }
         "NoModificationAllowedError" => std::io::ErrorKind::ResourceBusy,
         "InvalidStateError" => std::io::ErrorKind::NotConnected,
         "NotFoundError" => std::io::ErrorKind::NotFound,
@@ -132,6 +140,9 @@ async fn resolved<T: JsCast>(promise: js_sys::Promise) -> Result<T, JsValue> {
 fn acquire_refusal(e: &JsValue) -> Refusal {
     match thrown(e).as_str() {
         "NoModificationAllowedError" | "InvalidStateError" => Refusal::StoreBusy,
+        "QuotaExceededError" | "NS_ERROR_DOM_QUOTA_REACHED" | "QUOTA_EXCEEDED_ERR" => {
+            Refusal::Engine(crate::Error::StoreFull { limit: 0 })
+        }
         _ => Refusal::Engine(crate::Error::Device { page: None, op: crate::DeviceOp::Read }),
     }
 }

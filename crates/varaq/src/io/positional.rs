@@ -30,20 +30,29 @@ impl<F: PositionalFile + ?Sized> PositionalFile for std::sync::Arc<F> {
         (**self).reserve(len)
     }
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TransferError {
+    pub(crate) at: u64,
+    pub(crate) kind: Option<std::io::ErrorKind>,
+}
 #[inline]
 fn whole(
     len: usize,
     at: u64,
     mut step: impl FnMut(usize, u64) -> std::io::Result<usize>,
-) -> Result<(), u64> {
+) -> Result<(), TransferError> {
     let mut done = 0;
     while done < len {
-        let here = at.checked_add(done as u64).ok_or(at)?;
+        let here = at.checked_add(done as u64).ok_or(TransferError { at, kind: None })?;
         match step(done, here) {
-            Ok(n) if n == 0 || n > len - done => return Err(here),
+            Ok(n) if n == 0 || n > len - done => {
+                return Err(TransferError { at: here, kind: None });
+            }
             Ok(n) => done += n,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(_) => return Err(here),
+            Err(e) => {
+                return Err(TransferError { at: here, kind: Some(e.kind()) });
+            }
         }
     }
     Ok(())
@@ -53,7 +62,7 @@ pub(crate) fn read_whole<F: PositionalFile + ?Sized>(
     file: &F,
     buf: &mut [u8],
     at: u64,
-) -> Result<(), u64> {
+) -> Result<(), TransferError> {
     whole(buf.len(), at, |done, here| file.read_at(&mut buf[done..], here))
 }
 #[inline]
@@ -61,7 +70,7 @@ pub(crate) fn write_whole<F: PositionalFile + ?Sized>(
     file: &F,
     buf: &[u8],
     at: u64,
-) -> Result<(), u64> {
+) -> Result<(), TransferError> {
     whole(buf.len(), at, |done, here| file.write_at(&buf[done..], here))
 }
 #[cfg(unix)]

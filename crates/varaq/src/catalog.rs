@@ -204,18 +204,45 @@ pub fn is_blank(device: &dyn PageStore) -> Result<bool, Error> {
 }
 pub fn load(device: &dyn PageStore) -> Result<Catalog, Error> {
     let mut best: Option<Catalog> = None;
+    let mut io_err: Option<Error> = None;
+    let mut saw_corrupt = false;
     let mut page = vec![0u8; crate::PAGE_SIZE];
     for at in [FIRST_SLOT, SECOND_SLOT] {
         let Ok(slot) = PageId::new(at) else { continue };
-        if device.read_raw(slot, &mut page).is_err() {
-            continue;
+        match device.read_raw(slot, &mut page) {
+            Ok(()) => {}
+            Err(e @ Error::StoreFull { .. }) => {
+                io_err = Some(e);
+                continue;
+            }
+            Err(e @ Error::Device { .. }) => {
+                if !matches!(io_err, Some(Error::StoreFull { .. })) {
+                    io_err = Some(e);
+                }
+                continue;
+            }
+            Err(_) => {
+                saw_corrupt = true;
+                continue;
+            }
         }
-        let Ok(found) = Catalog::read(slot, &page) else { continue };
+        let Ok(found) = Catalog::read(slot, &page) else {
+            if page.iter().any(|&b| b != 0) {
+                saw_corrupt = true;
+            }
+            continue;
+        };
         if best.as_ref().is_none_or(|b| found.sequence > b.sequence) {
             best = Some(found);
         }
     }
-    best.ok_or(Error::Corrupt)
+    best.ok_or_else(|| {
+        if matches!(io_err, Some(Error::StoreFull { .. })) || !saw_corrupt {
+            io_err.unwrap_or(Error::Corrupt)
+        } else {
+            Error::Corrupt
+        }
+    })
 }
 const FREE_PER_PAGE: usize = (crate::PAGE_SIZE - 16) / 16;
 fn free_page(sequence: u64, i: u64) -> Result<PageId, Error> {
@@ -392,7 +419,11 @@ impl Keeper {
         make: impl FnOnce(Option<&Catalog>) -> Result<(Catalog, Free), Error>,
     ) -> Result<(), Error> {
         let _writing = self.writing.lock().map_err(|_| Error::Corrupt)?;
-        let previous = load(self.device()).ok();
+        let previous = match load(self.device()) {
+            Ok(cat) => Some(cat),
+            Err(e @ (Error::StoreFull { .. } | Error::Device { .. })) => return Err(e),
+            Err(_) => None,
+        };
         let (recorded, free) = make(previous.as_ref())?;
         self.put(previous.as_ref(), recorded, &free)
     }

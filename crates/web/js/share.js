@@ -6,7 +6,9 @@ const TX_CALLS = new Set(['tx_get', 'tx_put', 'tx_delete', 'tx_scan', 'commit', 
 
 const GONE = new Set(['UnknownTransaction', 'LeaderChanged']);
 
-const CALLS = new Set(['get', 'put', 'delete', 'scan', 'begin', ...TX_CALLS]);
+const CALLS = new Set(['get', 'put', 'delete', 'scan', 'begin', 'checkpoint', ...TX_CALLS]);
+
+const IDLE_CHECKPOINT_MS = 2000;
 
 const named = (name, message) => ({ name, message });
 const refusal = (error) => ({
@@ -61,6 +63,9 @@ export function startWorker({ init, Store, hooks = {} }) {
   const watched = new Set();
   const replyTo = new Map();
 
+  let idleTimer = null;
+  let committedSince = false;
+
   function toPage(id, body) {
     self.postMessage({ id, ...body });
   }
@@ -85,6 +90,24 @@ export function startWorker({ init, Store, hooks = {} }) {
     if (trapped(event.reason)) close('Poisoned', String(event.reason));
   });
 
+  function armIdleCheckpoint() {
+    committedSince = true;
+    if (idleTimer !== null) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      if (closed || store === null || !committedSince) return;
+      committedSince = false;
+      try {
+        hooks.beforeCheckpoint?.();
+        store.checkpoint();
+        hooks.afterCheckpoint?.();
+      } catch (error) {
+        if (trapped(error)) close('Poisoned', String(error));
+        else if (error?.name !== 'Stopped') armIdleCheckpoint();
+      }
+    }, IDLE_CHECKPOINT_MS);
+  }
+
   function serve(from, callTerm, op, args) {
     if (callTerm !== term) {
       return refusal(named('LeaderChanged', 'the call was made to a leader that is gone'));
@@ -94,6 +117,8 @@ export function startWorker({ init, Store, hooks = {} }) {
     }
     try {
       const result = store[op](...args);
+      if (COMMITS.has(op)) armIdleCheckpoint();
+      if (op === 'checkpoint') committedSince = false;
       if (op === 'begin') {
         owners.set(result, from);
         if (!owned.has(from)) owned.set(from, new Set());

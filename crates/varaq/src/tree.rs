@@ -713,6 +713,9 @@ impl Tree {
         }
         out
     }
+    pub fn lookup_into(&self, key: &[u8], buf: &mut [u8]) -> Result<Option<usize>, Error> {
+        self.read_into(key, &mut value::Fixed(buf))
+    }
     pub fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, Error> {
         let mut out = Vec::new();
         Ok(self.read_into(key, &mut out)?.map(|_| out))
@@ -1213,9 +1216,11 @@ impl Tree {
         wal.note_prior(slot.frame.gsn(), slot.frame.last_writer());
         let prev = slot.frame.gsn();
         let observed = core::cell::Cell::new(1_u64);
+        let observed_global = core::cell::Cell::new(1_u64);
         let under = |want: Option<u64>| {
             let now = self.pool.captures_of(index);
             observed.set(now);
+            observed_global.set(self.pool.capture_tick());
             want.is_none_or(|w| w == now)
         };
         let mut fell_back = false;
@@ -1229,10 +1234,14 @@ impl Tree {
             }
             Err(e) => Err(e),
         };
+        if let Err(ref e) = appended {
+            wal.note_poison_cause(e);
+        }
         if let Ok(gsn) = appended {
+            let is_image = fell_back || matches!(part.change, Change::Image(_));
             self.count_part(if fell_back { &Change::Image(&[]) } else { &part.change });
             slot.frame.modified(gsn);
-            self.pool.log_under(index, observed.get());
+            self.pool.log_under_image(index, page, observed.get(), observed_global.get(), is_image);
             if let Some(worker) = crate::wal::worker::current() {
                 slot.frame.written_by(u32::from(worker));
             }
@@ -1358,6 +1367,7 @@ impl Tree {
         }
         let named = &mut named[..entries.min(SMO_MAX_PAGES)];
         let observed = [const { core::cell::Cell::new(1_u64) }; SMO_MAX_PAGES];
+        let observed_global = core::cell::Cell::new(1_u64);
         let under = |changes: bool| {
             let mut all = true;
             for (i, part) in parts.iter().enumerate().take(SMO_MAX_PAGES) {
@@ -1365,6 +1375,7 @@ impl Tree {
                 observed[i].set(now);
                 all &= !changes || part.under.is_none_or(|w| w == now);
             }
+            observed_global.set(self.pool.capture_tick());
             all
         };
         let mut appended = if fits {
@@ -1398,16 +1409,26 @@ impl Tree {
         }
         if let Ok(Some(gsn)) = appended {
             for (i, part) in parts.iter().enumerate() {
+                let is_image = matches!(named[i].2, Change::Image(_));
                 self.count_part(&named[i].2);
                 if let Some(slot) = self.pool.slot(part.frame) {
                     slot.frame.modified(gsn);
-                    self.pool.log_under(part.frame, observed[i].get());
+                    self.pool.log_under_image(
+                        part.frame,
+                        named[i].0,
+                        observed[i].get(),
+                        observed_global.get(),
+                        is_image,
+                    );
                     if let Some(worker) = crate::wal::worker::current() {
                         slot.frame.written_by(u32::from(worker));
                     }
                 }
             }
             return;
+        }
+        if let Err(ref e) = appended {
+            wal.note_poison_cause(e);
         }
         for part in parts {
             if let Some(slot) = self.pool.slot(part.frame) {
@@ -1417,20 +1438,27 @@ impl Tree {
         wal.poison();
     }
     fn image_of<const N: usize>(guard: &crate::latch::ExclusiveGuard<'_, Node, N>) -> Vec<u8> {
+        let mut image = Vec::new();
+        Self::image_of_into(guard, &mut image);
+        image
+    }
+    fn image_of_into<const N: usize>(
+        guard: &crate::latch::ExclusiveGuard<'_, Node, N>,
+        image: &mut Vec<u8>,
+    ) {
         use crate::node::offsets::{COUNT, DATA_OFFSET};
         use crate::wal::record::payload;
         let field =
             |at: usize| guard.read_bytes_unvalidated::<2>(at).map_or(u16::MAX, u16::from_le_bytes);
         let gap = payload::gap_named(field(COUNT), field(DATA_OFFSET));
-        let mut image = vec![0u8; payload::image_len(gap)];
-        let (prefix, body) = image.split_at_mut(payload::IMAGE_PREFIX_BYTES);
+        let len = payload::image_len(gap);
+        image.clear();
+        image.reserve(len);
         if let Ok(bytes) = payload::image_prefix(gap) {
-            prefix.copy_from_slice(&bytes);
+            image.extend_from_slice(&bytes);
         }
-        let (head, tail) = body.split_at_mut(gap.0);
-        let _ = guard.peek(0, head);
-        let _ = guard.peek(gap.1, tail);
-        image
+        let _ = guard.extend_bytes(0, gap.0, image);
+        let _ = guard.extend_bytes(gap.1, crate::PAGE_SIZE - gap.1, image);
     }
     fn op_under(&self, frame: u32) -> Option<u64> {
         self.wal.as_ref()?;
@@ -1527,10 +1555,11 @@ pub struct TxnUndo<'a> {
     pub txn: u64,
     pub part: &'a crate::wal::record::payload::UndoPart<'a>,
     pub(crate) from: Option<&'a Leaf<'a>>,
+    pub unit: u64,
 }
 impl<'a> TxnUndo<'a> {
-    const fn logged(self) -> (u64, &'a crate::wal::record::payload::UndoPart<'a>) {
-        (self.txn, self.part)
+    const fn logged(self) -> (u64, &'a crate::wal::record::payload::UndoPart<'a>, u64) {
+        (self.txn, self.part, self.unit)
     }
 }
 #[derive(Clone, Copy)]
@@ -1586,6 +1615,7 @@ impl Tree {
         let budget =
             Budget { demand: 1, ..Budget::for_pool(self.pool.len(), self.pool.partitions()) };
         let mut undecided = false;
+        let mut write_refused_full = false;
         for attempt in 0..5 {
             if attempt == 4 {
                 let Some(wal) = self.wal.as_ref() else { break };
@@ -1597,6 +1627,7 @@ impl Tree {
                 return Ok(Room::Made);
             }
             undecided |= pass.root_unknown > 0;
+            write_refused_full |= pass.write_refused_full > 0;
         }
         let room = if self.pool.free_frames() > 0 {
             Room::Made
@@ -1605,6 +1636,9 @@ impl Tree {
         } else {
             Room::Nothing
         };
+        if matches!(room, Room::Nothing) && write_refused_full {
+            return Err(Error::StoreFull { limit: 0 });
+        }
         Ok(room)
     }
     fn with_room<T>(&self, mut attempt: impl FnMut() -> Result<T, Error>) -> Result<T, Error> {

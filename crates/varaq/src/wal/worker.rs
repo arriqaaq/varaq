@@ -14,7 +14,10 @@ pub(crate) const SMO_RECORD_BYTES: u64 = (crate::wal::record::HEADER_BYTES
 pub(crate) const CLOSING_BYTES: u64 =
     (crate::wal::record::HEADER_BYTES + 1) as u64 + SMO_RECORD_BYTES;
 pub(crate) const fn undo_reserve_with(entries: u64, compensation: u64) -> u64 {
-    entries * compensation + CLOSING_BYTES + SMO_RECORD_BYTES
+    undo_reserve_owed(entries * compensation)
+}
+pub(crate) const fn undo_reserve_owed(owed: u64) -> u64 {
+    owed + CLOSING_BYTES + SMO_RECORD_BYTES
 }
 pub(crate) const fn change_record_bound(undo: u64, unit: u64) -> u64 {
     unit + undo
@@ -36,6 +39,12 @@ pub const fn ring_floor() -> u64 {
     let undo = (crate::wal::record::payload::UNDO_PREFIX_BYTES + 2 * u16::MAX as usize) as u64;
     change_record_bound(undo, unit) + SMO_RECORD_BYTES + undo_reserve_with(1, unit)
 }
+#[must_use]
+pub fn compensation_of(line: usize, key: usize, before: Option<&[u8]>, after: &[u8]) -> u64 {
+    let undone_at = line.min(crate::node::SEPARATE_ABOVE);
+    let kept = crate::node::kept_inline(undone_at, key, after.len());
+    if before.is_none() && kept { COMPENSATION_BYTES } else { compensation_for(undone_at) }
+}
 thread_local! {
     static RECORD : core::cell::Cell < Vec < u8 >> = const {
     core::cell::Cell::new(Vec::new()) };
@@ -46,6 +55,15 @@ impl LentRecord {
         let mut body = RECORD.with(core::cell::Cell::take);
         body.clear();
         Self(body)
+    }
+    pub(crate) fn take_kept() -> Self {
+        Self(RECORD.with(core::cell::Cell::take))
+    }
+    pub(crate) fn sized(&mut self, len: usize) -> &mut [u8] {
+        if self.0.len() < len {
+            self.0.resize(len, 0);
+        }
+        &mut self.0[..len]
     }
 }
 impl Drop for LentRecord {
@@ -85,13 +103,33 @@ pub struct Slot {
     live_from: core::sync::atomic::AtomicU64,
     in_txn: core::sync::atomic::AtomicBool,
     collecting: crate::wal::collecting::Collecting,
-    undo_entries: core::sync::atomic::AtomicU64,
+    undo_owed: core::sync::atomic::AtomicU64,
+    reserved: core::sync::atomic::AtomicU64,
     durable: core::sync::atomic::AtomicU64,
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Written {
     pub upto: u64,
     pub gsn: u64,
+}
+#[derive(Debug)]
+pub struct Reservation<'a> {
+    slot: &'a Slot,
+    claim: u64,
+    unit: u64,
+}
+impl Reservation<'_> {
+    #[must_use]
+    pub const fn unit(&self) -> u64 {
+        self.unit
+    }
+}
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        if self.claim != 0 {
+            self.slot.reserved.fetch_sub(self.claim, core::sync::atomic::Ordering::Release);
+        }
+    }
 }
 #[derive(Debug, Default)]
 struct FlushBuffers {
@@ -121,13 +159,15 @@ impl Slot {
             live_from: core::sync::atomic::AtomicU64::new(u64::MAX),
             in_txn: core::sync::atomic::AtomicBool::new(false),
             collecting: crate::wal::collecting::Collecting::new(),
-            undo_entries: core::sync::atomic::AtomicU64::new(0),
+            undo_owed: core::sync::atomic::AtomicU64::new(0),
+            reserved: core::sync::atomic::AtomicU64::new(0),
             durable: core::sync::atomic::AtomicU64::new(0),
         })
     }
 }
 pub struct Wal {
     compensation: core::sync::atomic::AtomicU64,
+    line: core::sync::atomic::AtomicUsize,
     slots: Box<[Slot]>,
     capacity: usize,
     memory: usize,
@@ -140,6 +180,7 @@ pub struct Wal {
     base: u64,
     ceiling: std::sync::OnceLock<std::sync::Arc<crate::catalog::Keeper>>,
     on_stop: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
+    poison_cause: core::sync::atomic::AtomicU8,
     data: std::sync::OnceLock<std::sync::Arc<crate::tree::blob::DataBarrier>>,
 }
 impl core::fmt::Debug for Wal {
@@ -237,10 +278,12 @@ impl Wal {
             compensation: core::sync::atomic::AtomicU64::new(compensation_for(
                 crate::node::SEPARATE_ABOVE,
             )),
+            line: core::sync::atomic::AtomicUsize::new(crate::node::SEPARATE_ABOVE),
             device: None,
             base: 1,
             ceiling: std::sync::OnceLock::new(),
             on_stop: std::sync::OnceLock::new(),
+            poison_cause: core::sync::atomic::AtomicU8::new(0),
             data: std::sync::OnceLock::new(),
         })
     }
@@ -338,7 +381,10 @@ impl Wal {
             base.checked_add(pages).ok_or(Error::RingTooLarge { bytes: self.capacity as u64 })?;
         let last = crate::PageId::new(end - 1).map_err(|_| Error::Corrupt)?;
         let mut page = vec![0u8; crate::PAGE_SIZE];
-        device.read_raw(last, &mut page).map_err(|_| Error::Corrupt)?;
+        device.read_raw(last, &mut page).map_err(|e| match e {
+            Error::Device { .. } | Error::StoreFull { .. } => e,
+            _ => Error::Corrupt,
+        })?;
         self.attach(device, base)?;
         Ok(self)
     }
@@ -384,7 +430,7 @@ impl Wal {
                 && covered >= catalog.ceiling()
                 && let Err(e) = catalog.raise(covered)
             {
-                self.poison();
+                self.poison_with(&e);
                 return Err(e);
             }
             self.write_spans(device.as_ref(), worker, from, buffers)?;
@@ -498,6 +544,36 @@ impl Wal {
     pub fn is_poisoned(&self) -> bool {
         self.flushed.is_stopped()
     }
+    pub fn note_poison_cause(&self, err: &Error) {
+        let code = match err {
+            Error::StoreFull { .. } => 1,
+            Error::Device { op: crate::DeviceOp::Write, .. } => 2,
+            Error::Device { op: crate::DeviceOp::Read, .. } => 3,
+            _ => return,
+        };
+        let _ = self.poison_cause.compare_exchange(
+            0,
+            code,
+            core::sync::atomic::Ordering::AcqRel,
+            core::sync::atomic::Ordering::Acquire,
+        );
+    }
+    pub fn poison_with(&self, err: &Error) {
+        self.note_poison_cause(err);
+        self.poison();
+    }
+    #[must_use]
+    pub fn poison_cause(&self) -> Option<Error> {
+        if !self.is_poisoned() {
+            return None;
+        }
+        match self.poison_cause.load(core::sync::atomic::Ordering::Acquire) {
+            1 => Some(Error::StoreFull { limit: 0 }),
+            2 => Some(Error::Device { page: None, op: crate::DeviceOp::Write }),
+            3 => Some(Error::Device { page: None, op: crate::DeviceOp::Read }),
+            _ => None,
+        }
+    }
     #[must_use]
     pub fn ring_capacity(&self) -> usize {
         self.capacity
@@ -580,7 +656,7 @@ impl Wal {
     pub(crate) fn begin_txn(&self, worker: usize) {
         if let Some(slot) = self.slots_ref().get(worker) {
             slot.in_txn.store(true, core::sync::atomic::Ordering::SeqCst);
-            slot.undo_entries.store(0, core::sync::atomic::Ordering::Relaxed);
+            slot.undo_owed.store(0, core::sync::atomic::Ordering::Release);
         }
     }
     pub(crate) fn collecting(&self, worker: usize) -> Option<crate::wal::collecting::Guard<'_>> {
@@ -594,7 +670,18 @@ impl Wal {
         if let Some(slot) = self.slots_ref().get(worker) {
             slot.in_txn.store(false, core::sync::atomic::Ordering::SeqCst);
             slot.live_from.store(u64::MAX, core::sync::atomic::Ordering::SeqCst);
-            slot.undo_entries.store(0, core::sync::atomic::Ordering::Relaxed);
+            slot.undo_owed.store(0, core::sync::atomic::Ordering::Release);
+        }
+    }
+    pub(crate) fn seed_undo_owed(&self, worker: usize, owed: u64) {
+        if let Some(slot) = self.slots_ref().get(worker) {
+            slot.undo_owed.store(owed, core::sync::atomic::Ordering::Release);
+        }
+    }
+    pub(crate) fn release_undo_owed(&self, worker: usize, unit: u64) {
+        if let Some(slot) = self.slots_ref().get(worker) {
+            let owed = slot.undo_owed.load(core::sync::atomic::Ordering::Acquire);
+            slot.undo_owed.store(owed.saturating_sub(unit), core::sync::atomic::Ordering::Release);
         }
     }
     pub(crate) fn positions(&self) -> Result<Vec<u64>, Error> {
@@ -625,12 +712,13 @@ impl Wal {
     }
     pub(crate) fn room_for_optional_smo(&self) -> Result<bool, Error> {
         let slot = self.mine()?;
-        let entries = slot.undo_entries.load(core::sync::atomic::Ordering::Relaxed);
         let ring = slot.ring_ref()?;
         if !ring.retains() {
             return Ok(true);
         }
-        Ok(ring.free() as u64 >= SMO_RECORD_BYTES + undo_reserve_with(entries, self.compensation()))
+        let held = slot.reserved.load(core::sync::atomic::Ordering::Acquire);
+        let owed = slot.undo_owed.load(core::sync::atomic::Ordering::Acquire);
+        Ok((ring.free() as u64).saturating_sub(held) >= SMO_RECORD_BYTES + undo_reserve_owed(owed))
     }
     #[must_use]
     pub fn compensation(&self) -> u64 {
@@ -638,6 +726,7 @@ impl Wal {
     }
     pub fn separate_above(&self, line: usize) {
         self.compensation.store(compensation_for(line), core::sync::atomic::Ordering::Relaxed);
+        self.line.store(line, core::sync::atomic::Ordering::Relaxed);
     }
     pub(crate) fn raise_clocks(&self, gsn: u64) {
         for slot in self.slots_ref() {
@@ -709,27 +798,54 @@ impl Wal {
     pub fn reserve_change(
         &self,
         undo: &crate::wal::record::payload::UndoPart<'_>,
-    ) -> Result<(), Error> {
+        after: &[u8],
+    ) -> Result<Reservation<'_>, Error> {
+        let line = self.line.load(core::sync::atomic::Ordering::Relaxed);
+        let unit = compensation_of(line, undo.key.len(), undo.before, after);
+        self.reserve_with_unit(undo, unit, true)
+    }
+    pub(crate) fn reserve_collection(
+        &self,
+        undo: &crate::wal::record::payload::UndoPart<'_>,
+    ) -> Result<Reservation<'_>, Error> {
+        let line = self.line.load(core::sync::atomic::Ordering::Relaxed);
+        self.reserve_with_unit(undo, compensation_for(line.min(crate::node::SEPARATE_ABOVE)), false)
+    }
+    fn reserve_with_unit(
+        &self,
+        undo: &crate::wal::record::payload::UndoPart<'_>,
+        unit: u64,
+        for_change: bool,
+    ) -> Result<Reservation<'_>, Error> {
         let slot = self.mine()?;
         let undo = crate::wal::record::payload::undo_part_len(undo)? as u64;
-        let entries = slot.undo_entries.load(core::sync::atomic::Ordering::Relaxed);
-        let unit = self.compensation();
         let record = change_record_bound(undo, unit);
         let ring = slot.ring_ref()?;
+        let held = slot.reserved.load(core::sync::atomic::Ordering::Acquire);
+        let owed = slot.undo_owed.load(core::sync::atomic::Ordering::Acquire);
         let (capacity, free) = (ring.capacity() as u64, ring.free() as u64);
+        let avail = free.saturating_sub(held);
         let needed = if ring.retains() {
-            record + SMO_RECORD_BYTES + undo_reserve_with(entries + 1, unit)
+            record + SMO_RECORD_BYTES + undo_reserve_owed(owed + unit)
         } else {
             record
         };
-        if needed > capacity || (ring.retains() && free < needed) {
+        if needed > capacity || (ring.retains() && avail < needed) {
             return Err(Error::LogFull {
                 capacity: ring.capacity(),
                 needed: usize::try_from(needed).unwrap_or(usize::MAX),
-                free: ring.free(),
+                free: usize::try_from(avail).unwrap_or(usize::MAX),
             });
         }
-        Ok(())
+        let claim = if ring.retains() {
+            record + SMO_RECORD_BYTES + if for_change { unit } else { 0 }
+        } else {
+            0
+        };
+        if claim != 0 {
+            slot.reserved.fetch_add(claim, core::sync::atomic::Ordering::AcqRel);
+        }
+        Ok(Reservation { slot, claim, unit })
     }
     pub fn modified_many(
         &self,
@@ -754,7 +870,7 @@ impl Wal {
         new_root: u64,
         kind: Kind,
         still: Option<&dyn Fn() -> bool>,
-        undo: Option<(u64, &crate::wal::record::payload::UndoPart<'_>)>,
+        undo: Option<(u64, &crate::wal::record::payload::UndoPart<'_>, u64)>,
     ) -> Result<Option<u64>, Error> {
         use crate::wal::record::payload;
         match (kind, undo.is_some()) {
@@ -769,8 +885,8 @@ impl Wal {
         if pages.len() > payload::SMO_MAX_PAGES {
             return Err(Error::Corrupt);
         }
-        let mut lent = LentRecord::take();
-        let body = &mut lent.0;
+        let mut lent = LentRecord::take_kept();
+        let len;
         if kind == Kind::Smo {
             let mut held =
                 [payload::SmoEntry { page: 0, prev: 0, image: &[] }; payload::SMO_MAX_PAGES];
@@ -779,8 +895,8 @@ impl Wal {
                 *entry = payload::SmoEntry { page, prev, image };
             }
             let entries = &held[..pages.len()];
-            body.resize(payload::smo_len(entries), 0);
-            payload::write_smo(entries, body)?;
+            len = payload::smo_len(entries);
+            payload::write_smo(entries, lent.sized(len))?;
         } else {
             let mut held =
                 [payload::ValueEntry { page: 0, prev: 0, change: payload::Change::Image(&[]) };
@@ -789,20 +905,21 @@ impl Wal {
                 *entry = payload::ValueEntry { page, prev, change };
             }
             let entries = &held[..pages.len()];
-            if let Some((_, part)) = undo {
-                body.resize(payload::change_len(part, entries)?, 0);
-                payload::write_change(part, entries, body)?;
+            if let Some((_, part, _)) = undo {
+                len = payload::change_len(part, entries)?;
+                payload::write_change(part, entries, lent.sized(len))?;
             } else {
-                body.resize(payload::value_write_len(entries), 0);
-                payload::write_value_write(entries, body)?;
+                len = payload::value_write_len(entries);
+                payload::write_value_write(entries, lent.sized(len))?;
             }
         }
+        let body = &lent.0[..len];
         let header = Header {
             kind,
             worker,
             gsn: 0,
             page: new_root,
-            txn: undo.map_or(0, |(txn, _)| txn),
+            txn: undo.map_or(0, |(txn, _, _)| txn),
             len: u32::try_from(body.len()).map_err(|_| Error::Corrupt)?,
             prev: 0,
             lap: 0,
@@ -810,9 +927,9 @@ impl Wal {
         let Some(appended) = self.append_checked(highest, header, body, 0, still)? else {
             return Ok(None);
         };
-        if undo.is_some() {
-            let entries = slot.undo_entries.load(core::sync::atomic::Ordering::Relaxed);
-            slot.undo_entries.store(entries + 1, core::sync::atomic::Ordering::Relaxed);
+        if let Some((_, _, unit)) = undo {
+            let owed = slot.undo_owed.load(core::sync::atomic::Ordering::Relaxed);
+            slot.undo_owed.store(owed + unit, core::sync::atomic::Ordering::Release);
         }
         Ok(Some(appended.0))
     }

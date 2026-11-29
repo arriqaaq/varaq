@@ -293,6 +293,13 @@ impl ValueSink for [u8] {
         len <= self.len()
     }
 }
+pub(crate) struct Fixed<'b>(pub(crate) &'b mut [u8]);
+impl ValueSink for Fixed<'_> {
+    fn sized(&mut self, len: usize) -> &mut [u8] {
+        let n = len.min(self.0.len());
+        &mut self.0[..n]
+    }
+}
 pub(crate) struct Append<'b> {
     buf: &'b mut Vec<u8>,
     at: usize,

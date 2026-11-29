@@ -1,4 +1,4 @@
-use crate::io::{FileStore, PositionalFile, store_failed};
+use crate::io::{FileStore, PositionalFile, io_failed};
 use crate::txn::db::{Db, Stores};
 use crate::{DeviceOp, Error, PageStore};
 use std::sync::Arc;
@@ -43,7 +43,7 @@ impl<F> Devices<F> {
 impl<F: PositionalFile + 'static> Devices<F> {
     fn all_empty(&self) -> Result<bool, Refusal> {
         for file in [&self.catalog, &self.log, &self.data, &self.versions] {
-            if file.size().map_err(|_| store_failed(DeviceOp::Read))? != 0 {
+            if file.size().map_err(|e| io_failed(&e, None, DeviceOp::Read))? != 0 {
                 return Ok(false);
             }
         }
@@ -66,15 +66,15 @@ impl<F: PositionalFile + 'static> Devices<F> {
         self,
         workers: usize,
         pool_pages: usize,
-        ring_bytes: usize,
+        log_bytes: usize,
     ) -> Result<Db, Refusal> {
-        self.create_with(workers, pool_pages, ring_bytes, as_is)
+        self.create_with(workers, pool_pages, log_bytes, as_is)
     }
     pub fn create_with(
         self,
         workers: usize,
         pool_pages: usize,
-        ring_bytes: usize,
+        log_bytes: usize,
         wrap: impl FnMut(&'static str, DeviceStore<F>) -> Box<dyn PageStore>,
     ) -> Result<Db, Refusal> {
         if workers == 0 {
@@ -84,12 +84,12 @@ impl<F: PositionalFile + 'static> Devices<F> {
             return Err(Refusal::StoreExists);
         }
         let floor = crate::wal::worker::ring_floor();
-        if (ring_bytes as u64) < floor {
-            return Err(Refusal::RingBelowFloor { ring: ring_bytes, floor });
+        if (log_bytes as u64) < floor {
+            return Err(Refusal::RingBelowFloor { ring: log_bytes, floor });
         }
         let (catalog, others, files) = self.into_parts()?;
         let built = crate::catalog::prepare(&catalog).and_then(|()| {
-            Db::with_log_capacity(workers, pool_pages, ring_bytes, others.stores(catalog, wrap))
+            Db::with_log_capacity(workers, pool_pages, log_bytes, others.stores(catalog, wrap))
         });
         match built {
             Ok(db) => Ok(db),
@@ -124,8 +124,8 @@ impl<F: PositionalFile + 'static> Devices<F> {
     }
     pub fn destroy(self) -> Result<(), Refusal> {
         for file in [&self.catalog, &self.log, &self.data, &self.versions] {
-            file.set_len(0).map_err(|_| store_failed(DeviceOp::Write))?;
-            file.sync_data().map_err(|_| store_failed(DeviceOp::Write))?;
+            file.set_len(0).map_err(|e| io_failed(&e, None, DeviceOp::Write))?;
+            file.sync_data().map_err(|e| io_failed(&e, None, DeviceOp::Write))?;
         }
         Ok(())
     }

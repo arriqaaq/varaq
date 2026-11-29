@@ -25,6 +25,7 @@ pub struct Counters {
     pub skipped_moved: u64,
     pub root_unknown: u64,
     pub unanswered: u64,
+    pub write_refused_full: u64,
 }
 impl Counters {
     #[must_use]
@@ -256,9 +257,12 @@ fn drain(
             let Some(at) = pending.iter().position(|o| o.page == completion.page) else { continue };
             let outstanding = pending.swap_remove(at);
             let Some(slot) = pool.slot(outstanding.frame) else { continue };
-            if completion.outcome.is_err() {
+            if let Err(err) = completion.outcome {
                 slot.frame.end_writeback(0);
                 counters.skipped_being_written += 1;
+                if matches!(err, crate::Error::StoreFull { .. }) {
+                    counters.write_refused_full += 1;
+                }
                 if then == Reaped::Evict {
                     give_back(pool, outstanding.frame);
                 }
@@ -332,9 +336,12 @@ fn write_deferred(
             counters.skipped_log_behind += 1;
             continue;
         }
-        if channel.push_write(copy.page, copy.bytes).is_err() {
+        if let Err(err) = channel.push_write(copy.page, copy.bytes) {
             slot.frame.end_writeback(0);
             counters.skipped_being_written += 1;
+            if matches!(err, crate::Error::StoreFull { .. }) {
+                counters.write_refused_full += 1;
+            }
             continue;
         }
         written.push(Outstanding { frame: copy.frame, page: copy.page, gsn: copy.gsn });
@@ -424,28 +431,37 @@ fn write_retired(
         node.set_gsn(retired.gsn);
         let mut bytes = node.to_page_bytes();
         checksum::stamp(&mut bytes, retired.page);
-        let written = channel
+        let outcome = channel
             .push_write(retired.page, Box::new(bytes))
             .and_then(|id| channel.submit().map(|_| id))
-            .is_ok_and(|id| completed(channel, id));
-        if written {
-            counters.pages_flushed += 1;
-            pool.give_back(retired.page, retired.gsn);
-        } else {
-            counters.skipped_being_written += 1;
-            unwritten.push(retired);
+            .and_then(|id| completed(channel, id));
+        match outcome {
+            Ok(()) => {
+                counters.pages_flushed += 1;
+                pool.give_back(retired.page, retired.gsn);
+            }
+            Err(err) => {
+                counters.skipped_being_written += 1;
+                if matches!(err, crate::Error::StoreFull { .. }) {
+                    counters.write_refused_full += 1;
+                }
+                unwritten.push(retired);
+            }
         }
     }
     pool.still_owed(unwritten);
 }
-fn completed(channel: &dyn IoChannel, id: crate::store::channel::RequestId) -> bool {
+fn completed(
+    channel: &dyn IoChannel,
+    id: crate::store::channel::RequestId,
+) -> Result<(), crate::Error> {
     loop {
-        let Ok(completions) = channel.poll(1) else { return false };
+        let completions = channel.poll(1)?;
         if completions.is_empty() {
-            return false;
+            return Err(crate::Error::Device { page: None, op: crate::DeviceOp::Write });
         }
         if let Some(c) = completions.into_iter().find(|c| c.id == id) {
-            return c.outcome.is_ok();
+            return c.outcome;
         }
     }
 }
@@ -456,6 +472,7 @@ enum NotWritten {
     LogBehind,
     InFlight,
     Refused,
+    RefusedFull,
     Deferred,
 }
 impl NotWritten {
@@ -465,6 +482,10 @@ impl NotWritten {
             Self::Moved | Self::Unnamed => counters.skipped_moved += 1,
             Self::LogBehind => counters.skipped_log_behind += 1,
             Self::InFlight | Self::Refused => counters.skipped_being_written += 1,
+            Self::RefusedFull => {
+                counters.skipped_being_written += 1;
+                counters.write_refused_full += 1;
+            }
             Self::Deferred => {}
         }
     }
@@ -512,15 +533,22 @@ fn write_out(
     drop(guard);
     node.set_gsn(gsn);
     let mut bytes = node.to_page_bytes();
+    let (gap_from, gap_to) = crate::wal::record::payload::gap_of_page(&bytes);
+    if gap_from < gap_to {
+        bytes[gap_from..gap_to].fill(0);
+    }
     checksum::stamp(&mut bytes, page);
     if let (true, Some(defer)) = (behind, defer) {
         defer.push(Deferred { frame: index, page, gsn, bytes: Box::new(bytes) });
         return Err(NotWritten::Deferred);
     }
-    let pushed = push(Box::new(bytes));
-    if pushed.is_err() {
+    if let Err(err) = push(Box::new(bytes)) {
         slot.frame.end_writeback(0);
-        return Err(NotWritten::Refused);
+        return Err(if matches!(err, crate::Error::StoreFull { .. }) {
+            NotWritten::RefusedFull
+        } else {
+            NotWritten::Refused
+        });
     }
     Ok(gsn)
 }

@@ -214,8 +214,8 @@ impl<T: AnyBits, const W: usize> HybridLatch<T, W> {
         let (first, last) = (at / 8, (end - 1) / 8);
         let mut byte = at % 8;
         let mut written = 0;
-        for w in first..=last {
-            let word = self.words[w].load(Ordering::Acquire).to_le_bytes();
+        for slot in &self.words[first..=last] {
+            let word = slot.load(Ordering::Acquire).to_le_bytes();
             let take = (8 - byte).min(N - written);
             out[written..written + take].copy_from_slice(&word[byte..byte + take]);
             written += take;
@@ -274,6 +274,53 @@ impl<T: AnyBits, const W: usize> HybridLatch<T, W> {
             self.words[i].store(*w, Ordering::Release);
         }
     }
+    fn store_bytes(&self, bytes: &[u8]) {
+        let Ok(chunks): Result<&[[u8; 8]; W], _> = bytes.as_chunks::<8>().0.try_into() else {
+            return;
+        };
+        for (i, chunk) in chunks.iter().enumerate() {
+            self.words[i].store(u64::from_ne_bytes(*chunk), Ordering::Release);
+        }
+    }
+    fn extend_words(&self, at: usize, len: usize, out: &mut Vec<u8>) -> bool {
+        match at.checked_add(len) {
+            Some(e) if e <= W * 8 => {}
+            _ => return false,
+        }
+        if len == 0 {
+            return true;
+        }
+        out.reserve(len);
+        let mut w = at / 8;
+        let byte = at % 8;
+        let mut remaining = len;
+        if byte != 0 {
+            let word = self.words[w].load(HELD).to_ne_bytes();
+            let take = (8 - byte).min(remaining);
+            out.extend_from_slice(&word[byte..byte + take]);
+            remaining -= take;
+            w += 1;
+        }
+        let mut chunk = [0_u8; 64];
+        while remaining >= 64 {
+            for (dst, src) in chunk.as_chunks_mut::<8>().0.iter_mut().zip(&self.words[w..w + 8]) {
+                *dst = src.load(HELD).to_ne_bytes();
+            }
+            out.extend_from_slice(&chunk);
+            w += 8;
+            remaining -= 64;
+        }
+        while remaining >= 8 {
+            out.extend_from_slice(&self.words[w].load(HELD).to_ne_bytes());
+            w += 1;
+            remaining -= 8;
+        }
+        if remaining > 0 {
+            let word = self.words[w].load(HELD).to_ne_bytes();
+            out.extend_from_slice(&word[..remaining]);
+        }
+        true
+    }
     fn store_word_range(&self, src: &[u64; W], start: usize, end: usize) {
         let first = start / 8;
         let last = ((end - 1) / 8).min(W - 1);
@@ -293,16 +340,16 @@ impl<T: AnyBits, const W: usize> HybridLatch<T, W> {
         let (first, last) = (at / 8, (end - 1) / 8);
         let mut byte = at % 8;
         let mut taken = 0;
-        for w in first..=last {
+        for slot in &self.words[first..=last] {
             let take = (8 - byte).min(src.len() - taken);
             let word = if take == 8 {
                 u64::from_le_bytes(src[taken..taken + 8].try_into().unwrap_or([0; 8]))
             } else {
-                let mut bytes = self.words[w].load(HELD).to_le_bytes();
+                let mut bytes = slot.load(HELD).to_le_bytes();
                 bytes[byte..byte + take].copy_from_slice(&src[taken..taken + take]);
                 u64::from_le_bytes(bytes)
             };
-            self.words[w].store(word, Ordering::Release);
+            slot.store(word, Ordering::Release);
             taken += take;
             byte = 0;
         }
@@ -504,6 +551,18 @@ impl<T: AnyBits, const W: usize> ExclusiveGuard<'_, T, W> {
     }
     pub fn overwrite(&mut self, value: &T) {
         self.latch.store_words(&to_words::<T, W>(value));
+    }
+    #[must_use]
+    pub fn set_bytes(&mut self, bytes: &[u8]) -> bool {
+        if bytes.len() != W * 8 {
+            return false;
+        }
+        self.latch.store_bytes(bytes);
+        true
+    }
+    #[must_use]
+    pub fn extend_bytes(&self, at: usize, len: usize, out: &mut Vec<u8>) -> bool {
+        self.latch.extend_words(at, len, out)
     }
     pub fn update_ranges<R, const N: usize>(
         &mut self,

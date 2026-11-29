@@ -44,12 +44,12 @@ impl UringChannel {
             .create(true)
             .truncate(false)
             .open(path)
-            .map_err(|_| Error::Device { page: None, op: DeviceOp::Read })?;
+            .map_err(|e| crate::io::io_failed(&e, None, DeviceOp::Read))?;
         Self::over(file, depth, false)
     }
     pub fn open_direct(path: &Path, depth: usize) -> Result<Option<Self>, Error> {
         let Some(file) = crate::io::platform::open_direct(path)
-            .map_err(|_| Error::Device { page: None, op: DeviceOp::Read })?
+            .map_err(|e| crate::io::io_failed(&e, None, DeviceOp::Read))?
         else {
             return Ok(None);
         };
@@ -168,6 +168,9 @@ impl IoChannel for UringChannel {
             let whole = usize::try_from(result).is_ok_and(|n| n == entry.buf.len());
             let outcome = if whole {
                 Ok(())
+            } else if let Some(errno) = (result < 0).then(|| result.checked_neg()).flatten() {
+                let err = std::io::Error::from_raw_os_error(errno);
+                Err(crate::io::io_failed(&err, Some(entry.page), entry.op))
             } else {
                 Err(Error::Device { page: Some(entry.page), op: entry.op })
             };
@@ -204,7 +207,7 @@ impl IoChannel for UringChannel {
         *self.inflight.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
     fn barrier(&self) -> Result<(), Error> {
-        self.file.sync_data().map_err(|_| Error::Device { page: None, op: DeviceOp::Write })
+        self.file.sync_data().map_err(|e| crate::io::io_failed(&e, None, DeviceOp::Write))
     }
 }
 const CANCEL: u64 = u64::MAX;
