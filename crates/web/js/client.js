@@ -43,10 +43,13 @@ export class Varaq {
     return new Varaq(worker ?? new Worker(workerUrl, { type: 'module' }));
   }
 
-  static async create(name, { workerUrl, worker, workers = 2, poolPages = 4096, ringBytes = 4 << 20 }) {
+  static async create(name, {
+    workerUrl, worker, workers = 2, poolPages = 4096, logBytes, ringBytes,
+  }) {
+    const log = logBytes ?? ringBytes ?? 64 << 20;
     const db = Varaq.#start({ worker, workerUrl });
     try {
-      await db.#call('create', name, workers, poolPages, ringBytes);
+      await db.#call('create', name, workers, poolPages, log);
     } catch (error) {
 
       db.close();
@@ -75,6 +78,8 @@ export class Varaq {
       db.close();
     }
   }
+
+  checkpoint() { return this.#call('checkpoint'); }
 
   get(key) { return this.#call('get', key); }
   put(key, value) { return this.#call('put', key, value); }

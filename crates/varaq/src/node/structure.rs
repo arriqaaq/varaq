@@ -30,6 +30,13 @@ impl Node {
         left: &mut Self,
         right: &mut Self,
     ) -> Option<Split> {
+        self.choose_split_point(key, |at| self.split_at(at, left, right))
+    }
+    fn choose_split_point<R>(
+        &self,
+        key: Option<&[u8]>,
+        mut try_at: impl FnMut(usize) -> Option<R>,
+    ) -> Option<R> {
         if self.len() < 2 || self.kind == PageKind::Value as u8 {
             return None;
         }
@@ -54,8 +61,8 @@ impl Node {
             _ => None,
         };
         for at in skewed.into_iter().chain(core::iter::once_with(balanced)) {
-            if let Some(split) = self.split_at(at, left, right) {
-                return Some(split);
+            if let Some(found) = try_at(at) {
+                return Some(found);
             }
         }
         None
@@ -65,8 +72,8 @@ impl Node {
         let mut separator = Vec::with_capacity(prefix.len() + self.key_at(at - 1).len());
         separator.extend_from_slice(prefix);
         separator.extend_from_slice(self.key_at(at - 1));
-        *left = Self::empty(self.kind, self.lower_fence(), &separator);
-        *right = Self::empty(self.kind, &separator, self.upper_fence());
+        left.reset_empty(self.kind, self.lower_fence(), &separator);
+        right.reset_empty(self.kind, &separator, self.upper_fence());
         let boundary = if self.is_leaf() { at } else { at - 1 };
         for i in 0..boundary {
             if !left.insert_parts(prefix, self.key_at(i), self.payload_at(i), self.flags_at(i)) {
@@ -82,6 +89,49 @@ impl Node {
             let raw: [u8; 8] = self.payload_at(at - 1).try_into().ok()?;
             left.set_upper(u64::from_le_bytes(raw));
             right.set_upper(self.upper());
+        }
+        Some(Split { separator })
+    }
+    #[must_use]
+    pub fn split_separator(&self, key: Option<&[u8]>) -> Option<Split> {
+        self.choose_split_point(key, |at| self.separator_if_fits(at))
+    }
+    fn separator_if_fits(&self, at: usize) -> Option<Split> {
+        let prefix = self.prefix();
+        let mut separator = Vec::with_capacity(prefix.len() + self.key_at(at - 1).len());
+        separator.extend_from_slice(prefix);
+        separator.extend_from_slice(self.key_at(at - 1));
+        let lower = self.lower_fence();
+        let upper = self.upper_fence();
+        let left_prefix = super::shared_len(lower, &separator);
+        let right_prefix = super::shared_len(&separator, upper);
+        let boundary = if self.is_leaf() { at } else { at - 1 };
+        let mut left_bytes = lower.len() + separator.len();
+        if left_bytes > DATA_BYTES {
+            return None;
+        }
+        for i in 0..boundary {
+            let full_key = prefix.len() + self.key_at(i).len();
+            left_bytes +=
+                SLOT_BYTES + full_key.checked_sub(left_prefix)? + self.payload_at(i).len();
+            if left_bytes > DATA_BYTES {
+                return None;
+            }
+        }
+        let mut right_bytes = separator.len() + upper.len();
+        if right_bytes > DATA_BYTES {
+            return None;
+        }
+        for i in at..self.len() {
+            let full_key = prefix.len() + self.key_at(i).len();
+            right_bytes +=
+                SLOT_BYTES + full_key.checked_sub(right_prefix)? + self.payload_at(i).len();
+            if right_bytes > DATA_BYTES {
+                return None;
+            }
+        }
+        if !self.is_leaf() && self.payload_at(at - 1).len() != 8 {
+            return None;
         }
         Some(Split { separator })
     }
@@ -137,5 +187,252 @@ impl Node {
         merged.set_right(right.right());
         *right = merged;
         true
+    }
+    #[must_use]
+    pub fn redistribute_two(
+        &self,
+        right: &Self,
+        key: &[u8],
+        value: &[u8],
+        out_left: &mut Self,
+        out_right: &mut Self,
+    ) -> Option<Vec<u8>> {
+        if !self.is_leaf() || !right.is_leaf() || !self.is_left_of(right) {
+            return None;
+        }
+        let n_left = self.len();
+        let n_right = right.len();
+        let total = n_left + n_right;
+        if total < 2 {
+            return None;
+        }
+        let incoming_bytes = key.len().saturating_add(value.len()).saturating_add(SLOT_BYTES);
+        if incoming_bytes <= DATA_BYTES / 4 {
+            let combined_free =
+                self.free_space_after_compaction() + right.free_space_after_compaction();
+            if combined_free + 256 < incoming_bytes + (DATA_BYTES * 2) / 3 {
+                return None;
+            }
+        }
+        let lp = self.prefix();
+        let rp = right.prefix();
+        let entry_bytes = |idx: usize| -> usize {
+            if idx < n_left {
+                lp.len() + self.key_at(idx).len() + self.payload_at(idx).len() + SLOT_BYTES
+            } else {
+                let r = idx - n_left;
+                rp.len() + right.key_at(r).len() + right.payload_at(r).len() + SLOT_BYTES
+            }
+        };
+        let mut total_bytes: usize = 0;
+        for idx in 0..total {
+            total_bytes += entry_bytes(idx);
+        }
+        let target = usize::midpoint(total_bytes, incoming_bytes);
+        let mut prefix_sum: usize = 0;
+        let mut best_cut = 1;
+        let mut best_diff = usize::MAX;
+        for cut in 1..total {
+            prefix_sum += entry_bytes(cut - 1);
+            let (cp, cs) = if cut - 1 < n_left {
+                (lp, self.key_at(cut - 1))
+            } else {
+                (rp, right.key_at(cut - 1 - n_left))
+            };
+            let left_load = if compare_parts(cp, cs, key) == core::cmp::Ordering::Less {
+                prefix_sum
+            } else {
+                prefix_sum + incoming_bytes
+            };
+            let diff = left_load.abs_diff(target);
+            if diff < best_diff {
+                best_diff = diff;
+                best_cut = cut;
+            }
+        }
+        let mut candidates = [0_usize; 3];
+        let mut cand_len = 0;
+        let mut push_cand = |c: usize| {
+            if c >= 1 && c < total && c != n_left && !candidates[..cand_len].contains(&c) {
+                candidates[cand_len] = c;
+                cand_len += 1;
+            }
+        };
+        push_cand(best_cut);
+        if best_cut > 1 {
+            push_cand(best_cut - 1);
+        }
+        if best_cut + 1 < total {
+            push_cand(best_cut + 1);
+        }
+        for &cut in &candidates[..cand_len] {
+            let new_sep = full_key_of(self, right, cut - 1);
+            if new_sep.is_empty()
+                || self.lower_fence().len() + new_sep.len() > DATA_BYTES
+                || new_sep.len() + right.upper_fence().len() > DATA_BYTES
+            {
+                continue;
+            }
+            out_left.reset_empty(PageKind::Leaf as u8, self.lower_fence(), &new_sep);
+            out_right.reset_empty(PageKind::Leaf as u8, &new_sep, right.upper_fence());
+            let mut ok = true;
+            for idx in 0..cut {
+                if !copy_combined_entry(self, right, idx, out_left) {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                continue;
+            }
+            for idx in cut..total {
+                if !copy_combined_entry(self, right, idx, out_right) {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                continue;
+            }
+            let fits_incoming = if key <= new_sep.as_slice() {
+                out_left.has_room_for(key, value)
+            } else {
+                out_right.has_room_for(key, value)
+            };
+            let slack_ok = if incoming_bytes <= DATA_BYTES / 4 {
+                let min_slack = DATA_BYTES / 3;
+                let (left_free, right_free) = if key <= new_sep.as_slice() {
+                    (out_left.free_space().saturating_sub(incoming_bytes), out_right.free_space())
+                } else {
+                    (out_left.free_space(), out_right.free_space().saturating_sub(incoming_bytes))
+                };
+                left_free >= min_slack && right_free >= min_slack
+            } else {
+                true
+            };
+            if fits_incoming && slack_ok {
+                return Some(new_sep);
+            }
+        }
+        None
+    }
+    #[must_use]
+    pub fn split_two_to_three(
+        &self,
+        right: &Self,
+        out_left: &mut Self,
+        out_mid: &mut Self,
+        out_right: &mut Self,
+    ) -> Option<(Vec<u8>, Vec<u8>)> {
+        if !self.is_leaf() || !right.is_leaf() || !self.is_left_of(right) {
+            return None;
+        }
+        let n_left = self.len();
+        let total = n_left + right.len();
+        if total < 3 {
+            return None;
+        }
+        let lp = self.prefix();
+        let rp = right.prefix();
+        let entry_bytes = |idx: usize| -> usize {
+            if idx < n_left {
+                lp.len() + self.key_at(idx).len() + self.payload_at(idx).len() + SLOT_BYTES
+            } else {
+                let r = idx - n_left;
+                rp.len() + right.key_at(r).len() + right.payload_at(r).len() + SLOT_BYTES
+            }
+        };
+        let mut total_bytes: usize = 0;
+        for idx in 0..total {
+            total_bytes += entry_bytes(idx);
+        }
+        let t1 = total_bytes / 3;
+        let t2 = (total_bytes * 2) / 3;
+        let mut acc: usize = 0;
+        let mut c1 = 1;
+        let mut best1 = usize::MAX;
+        for cut in 1..=(total - 2) {
+            acc += entry_bytes(cut - 1);
+            let d = acc.abs_diff(t1);
+            if d < best1 {
+                best1 = d;
+                c1 = cut;
+            }
+        }
+        let mut acc2: usize = 0;
+        for idx in 0..c1 {
+            acc2 += entry_bytes(idx);
+        }
+        let mut c2 = c1 + 1;
+        let mut best2 = usize::MAX;
+        for cut in (c1 + 1)..total {
+            acc2 += entry_bytes(cut - 1);
+            let d = acc2.abs_diff(t2);
+            if d < best2 {
+                best2 = d;
+                c2 = cut;
+            }
+        }
+        let sep1 = full_key_of(self, right, c1 - 1);
+        let sep2 = full_key_of(self, right, c2 - 1);
+        if sep1.is_empty()
+            || sep2.is_empty()
+            || self.lower_fence().len() + sep1.len() > DATA_BYTES
+            || sep1.len() + sep2.len() > DATA_BYTES
+            || sep2.len() + right.upper_fence().len() > DATA_BYTES
+        {
+            return None;
+        }
+        out_left.reset_empty(PageKind::Leaf as u8, self.lower_fence(), &sep1);
+        out_mid.reset_empty(PageKind::Leaf as u8, &sep1, &sep2);
+        out_right.reset_empty(PageKind::Leaf as u8, &sep2, right.upper_fence());
+        for idx in 0..c1 {
+            if !copy_combined_entry(self, right, idx, out_left) {
+                return None;
+            }
+        }
+        for idx in c1..c2 {
+            if !copy_combined_entry(self, right, idx, out_mid) {
+                return None;
+            }
+        }
+        for idx in c2..total {
+            if !copy_combined_entry(self, right, idx, out_right) {
+                return None;
+            }
+        }
+        Some((sep1, sep2))
+    }
+}
+fn compare_parts(prefix: &[u8], suffix: &[u8], other: &[u8]) -> core::cmp::Ordering {
+    let p_cmp = prefix.len().min(other.len());
+    match prefix[..p_cmp].cmp(&other[..p_cmp]) {
+        core::cmp::Ordering::Equal => {
+            if other.len() < prefix.len() {
+                core::cmp::Ordering::Greater
+            } else {
+                suffix.cmp(&other[prefix.len()..])
+            }
+        }
+        ord => ord,
+    }
+}
+fn full_key_of(left: &Node, right: &Node, idx: usize) -> Vec<u8> {
+    let (prefix, suffix) = if idx < left.len() {
+        (left.prefix(), left.key_at(idx))
+    } else {
+        (right.prefix(), right.key_at(idx - left.len()))
+    };
+    let mut out = Vec::with_capacity(prefix.len() + suffix.len());
+    out.extend_from_slice(prefix);
+    out.extend_from_slice(suffix);
+    out
+}
+fn copy_combined_entry(left: &Node, right: &Node, idx: usize, dst: &mut Node) -> bool {
+    if idx < left.len() {
+        dst.insert_parts(left.prefix(), left.key_at(idx), left.payload_at(idx), left.flags_at(idx))
+    } else {
+        let r = idx - left.len();
+        dst.insert_parts(right.prefix(), right.key_at(r), right.payload_at(r), right.flags_at(r))
     }
 }

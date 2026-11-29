@@ -4,8 +4,11 @@ use crate::bufmgr::freelist::FreeList;
 use crate::bufmgr::inflight::{Claim, InflightTable};
 use crate::frame::{BufferFrame, State};
 use crate::latch::HybridLatch;
-use crate::node::{Node, PAGE_SIZE, PageKind};
+use crate::node::{Node, PAGE_SIZE};
+use crate::sync::RwLock;
 use crate::{Error, PageId};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+const MAX_TRACKED_PAGES: usize = 4 * 1024 * 1024;
 const NODE_WORDS: usize = PAGE_SIZE / 8;
 pub type PageLatch = HybridLatch<Node, NODE_WORDS>;
 pub type PageGuard<'a> = crate::latch::ExclusiveGuard<'a, Node, NODE_WORDS>;
@@ -21,8 +24,11 @@ pub struct Pool {
     cooling: Box<[CoolingStage]>,
     inflight: Box<[InflightTable]>,
     moved_in: Box<[core::sync::atomic::AtomicU64]>,
-    captures: Box<[core::sync::atomic::AtomicU64]>,
-    logged: Box<[core::sync::atomic::AtomicU64]>,
+    captures: Box<[AtomicU64]>,
+    logged: Box<[AtomicU64]>,
+    capture_tick: AtomicU64,
+    part_capture_tick: Box<[AtomicU64]>,
+    image_ticks: RwLock<Vec<AtomicU32>>,
     retired: crate::sync::Mutex<Vec<Retired>>,
     reissuable: Reissuable,
     vouches: Box<[crate::sync::Mutex<Vouch>]>,
@@ -49,15 +55,44 @@ pub(crate) struct Retired {
 struct Slots {
     base: *mut Slot,
     len: usize,
+    layout: std::alloc::Layout,
 }
 unsafe impl Send for Slots {}
 unsafe impl Sync for Slots {}
 impl Slots {
-    fn new(slots: Box<[Slot]>) -> Self {
-        let len = slots.len();
-        let base = Box::into_raw(slots).cast::<Slot>();
-        let _ = base.expose_provenance();
-        Self { base, len }
+    fn allocate(frames: usize) -> Option<Self> {
+        {
+            const {
+                assert!(State::Free as u64 == 0);
+                assert!(crate::frame::NO_WRITER.wrapping_add(1) == 0);
+                assert!(
+                    size_of::<PageLatch>()
+                        == (1 + NODE_WORDS) * size_of::<core::sync::atomic::AtomicU64>()
+                );
+                assert!(align_of::<PageLatch>() == align_of::<core::sync::atomic::AtomicU64>());
+                assert!(
+                    size_of::<BufferFrame>()
+                        == 5 * size_of::<core::sync::atomic::AtomicU64>()
+                            + 4 * size_of::<core::sync::atomic::AtomicU32>()
+                );
+            };
+            let layout = std::alloc::Layout::array::<Slot>(frames).ok()?;
+            if frames == 0 {
+                return Some(Self {
+                    base: core::ptr::NonNull::dangling().as_ptr(),
+                    len: 0,
+                    layout,
+                });
+            }
+            let raw = unsafe { std::alloc::alloc_zeroed(layout) };
+            if raw.is_null() {
+                std::alloc::handle_alloc_error(layout);
+            }
+            #[allow(clippy::cast_ptr_alignment)]
+            let base = raw.cast::<Slot>();
+            let _ = base.expose_provenance();
+            Some(Self { base, len: frames, layout })
+        }
     }
     fn get(&self, index: u32) -> Option<&Slot> {
         let i = index as usize;
@@ -72,8 +107,14 @@ impl Slots {
 }
 impl Drop for Slots {
     fn drop(&mut self) {
-        unsafe {
-            drop(Box::from_raw(core::ptr::slice_from_raw_parts_mut(self.base, self.len)));
+        {
+            if self.len == 0 {
+                return;
+            }
+            unsafe {
+                core::ptr::drop_in_place(core::ptr::slice_from_raw_parts_mut(self.base, self.len));
+                std::alloc::dealloc(self.base.cast::<u8>(), self.layout);
+            }
         }
     }
 }
@@ -157,6 +198,7 @@ impl Pool {
         }
     }
     pub(crate) fn give_back(&self, page: PageId, gsn: u64) {
+        self.forget_page(page);
         self.reissuable.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((page, gsn));
     }
     pub(crate) fn share_reissuable(&mut self, list: Reissuable) {
@@ -171,7 +213,11 @@ impl Pool {
             .collect()
     }
     pub(crate) fn take_reissuable(&self) -> Option<(PageId, u64)> {
-        self.reissuable.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pop()
+        let taken = self.reissuable.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pop();
+        if let Some((page, _)) = taken {
+            self.forget_page(page);
+        }
+        taken
     }
     pub(crate) fn owed_pages(&self) -> Vec<PageId> {
         self.retired.lock().map(|r| r.iter().map(|r| r.page).collect()).unwrap_or_default()
@@ -190,20 +236,26 @@ impl Pool {
             retired.extend(owed);
         }
     }
+    pub(crate) fn capture_tick(&self) -> u64 {
+        self.capture_tick.load(Ordering::SeqCst)
+    }
     pub(crate) fn captures_of(&self, index: u32) -> u64 {
-        self.captures
-            .get(self.partition_of(index))
-            .map_or(1, |c| c.load(core::sync::atomic::Ordering::SeqCst))
+        self.captures.get(self.partition_of(index)).map_or(1, |c| c.load(Ordering::SeqCst))
     }
     pub(crate) fn capture_begins(&self, of: core::ops::Range<usize>) {
+        let tick = self.capture_tick.fetch_add(1, Ordering::SeqCst) + 1;
+        for t in self.part_capture_tick.get(of.clone()).into_iter().flatten() {
+            t.fetch_max(tick, Ordering::SeqCst);
+        }
         for count in self.captures.get(of).into_iter().flatten() {
-            count.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+            count.fetch_add(1, Ordering::SeqCst);
         }
     }
     pub(crate) fn capture_ends(&self, of: core::ops::Range<usize>) {
         for count in self.captures.get(of).into_iter().flatten() {
-            count.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+            count.fetch_add(1, Ordering::SeqCst);
         }
+        self.capture_tick.fetch_add(1, Ordering::SeqCst);
     }
     pub(crate) fn moved_into(&self, of: core::ops::Range<usize>) -> u64 {
         self.moved_in.get(of).map_or(0, |counts| {
@@ -225,12 +277,7 @@ impl Pool {
         if partitions == 0 || frames < partitions {
             return Err(Error::PoolTooSmall { frames, partitions });
         }
-        let slots: Box<[Slot]> = (0..frames)
-            .map(|_| Slot {
-                frame: BufferFrame::new(),
-                page: PageLatch::new(Node::new(PageKind::Leaf, b"", b"")),
-            })
-            .collect();
+        let slots = Slots::allocate(frames).ok_or(Error::PoolTooSmall { frames, partitions })?;
         let base = frames / partitions;
         let extra = frames % partitions;
         let mut next = 0_u32;
@@ -251,18 +298,22 @@ impl Pool {
         let queues: Box<[CoolingStage]> =
             (0..partitions).map(|_| CoolingStage::new(cool_capacity)).collect();
         let pool = Self {
-            slots: Slots::new(slots),
+            slots,
             partitions: parts,
             cooling: queues,
             inflight: tables,
             moved_in: (0..partitions).map(|_| core::sync::atomic::AtomicU64::new(0)).collect(),
-            captures: (0..partitions).map(|_| core::sync::atomic::AtomicU64::new(2)).collect(),
-            logged: (0..frames).map(|_| core::sync::atomic::AtomicU64::new(0)).collect(),
+            captures: (0..partitions).map(|_| AtomicU64::new(2)).collect(),
+            logged: (0..frames).map(|_| AtomicU64::new(0)).collect(),
+            capture_tick: AtomicU64::new(1),
+            part_capture_tick: (0..partitions).map(|_| AtomicU64::new(0)).collect(),
+            image_ticks: RwLock::new(Vec::new()),
             retired: crate::sync::Mutex::new(Vec::new()),
             reissuable: std::sync::Arc::new(crate::sync::Mutex::new(Vec::new())),
             vouches: (0..partitions).map(|_| crate::sync::Mutex::new(Vouch::default())).collect(),
         };
         drop(pool.retired.lock());
+        drop(pool.image_ticks.read());
         for vouch in &*pool.vouches {
             drop(vouch.lock());
         }
@@ -314,15 +365,88 @@ impl Pool {
     }
     fn forget_logged(&self, index: u32) {
         if let Some(l) = self.logged.get(index as usize) {
-            l.store(0, core::sync::atomic::Ordering::Relaxed);
+            l.store(0, Ordering::Relaxed);
         }
     }
     pub(crate) fn logged(&self, index: u32) -> u64 {
-        self.logged.get(index as usize).map_or(0, |l| l.load(core::sync::atomic::Ordering::Relaxed))
+        self.logged.get(index as usize).map_or(0, |l| l.load(Ordering::Relaxed))
     }
     pub(crate) fn log_under(&self, index: u32, count: u64) {
         if let Some(l) = self.logged.get(index as usize) {
-            l.store(count, core::sync::atomic::Ordering::Relaxed);
+            l.store(count, Ordering::Relaxed);
+        }
+    }
+    pub(crate) fn log_under_image(
+        &self,
+        index: u32,
+        page: u64,
+        count: u64,
+        observed_tick: u64,
+        is_image: bool,
+    ) {
+        self.log_under(index, count);
+        if is_image && page != 0 && observed_tick != 0 {
+            self.mark_logged_image(page, observed_tick);
+        }
+    }
+    fn mark_logged_image(&self, page: u64, observed_tick: u64) {
+        let Ok(p) = usize::try_from(page) else { return };
+        if p >= MAX_TRACKED_PAGES {
+            return;
+        }
+        let Ok(t32) = u32::try_from(observed_tick) else { return };
+        if let Ok(ticks) = self.image_ticks.read()
+            && let Some(slot) = ticks.get(p)
+        {
+            slot.fetch_max(t32, Ordering::Release);
+            return;
+        }
+        if let Ok(mut ticks) = self.image_ticks.write() {
+            if ticks.len() <= p {
+                let new_len = (p + 1).next_power_of_two().min(MAX_TRACKED_PAGES);
+                ticks.resize_with(new_len, || AtomicU32::new(0));
+            }
+            if let Some(slot) = ticks.get(p) {
+                slot.fetch_max(t32, Ordering::Release);
+            }
+        }
+    }
+    pub(crate) fn restore_logged(&self, index: u32, page: PageId, disk_gsn: u64) {
+        if disk_gsn == 0 {
+            return;
+        }
+        let Ok(p) = usize::try_from(page.get()) else { return };
+        if p >= MAX_TRACKED_PAGES {
+            return;
+        }
+        let part = self.partition_of(index);
+        let c1 = self.captures.get(part).map_or(1, |c| c.load(Ordering::SeqCst));
+        if !c1.is_multiple_of(2) {
+            return;
+        }
+        let sh_tick =
+            self.part_capture_tick.get(part).map_or(u64::MAX, |t| t.load(Ordering::SeqCst));
+        let img_tick = {
+            let Ok(ticks) = self.image_ticks.read() else { return };
+            ticks.get(p).map_or(0, |slot| u64::from(slot.load(Ordering::Acquire)))
+        };
+        if img_tick <= sh_tick {
+            return;
+        }
+        let c2 = self.captures.get(part).map_or(1, |c| c.load(Ordering::SeqCst));
+        if c2 == c1 {
+            self.log_under(index, c1);
+        }
+    }
+    pub(crate) fn forget_page(&self, page: PageId) {
+        let Ok(p) = usize::try_from(page.get()) else { return };
+        if p >= MAX_TRACKED_PAGES {
+            return;
+        }
+        if let Ok(ticks) = self.image_ticks.read()
+            && let Some(slot) = ticks.get(p)
+        {
+            slot.store(0, Ordering::Release);
         }
     }
     pub fn release(&self, index: u32) -> Result<(), Error> {
@@ -396,6 +520,9 @@ impl core::fmt::Debug for Pool {
             .field("retired_owed", &self.retired.lock().map_or(0, |r| r.len()))
             .field("reissuable", &self.reissuable.lock().map_or(0, |r| r.len()))
             .field("captures", &self.captures.len())
+            .field("capture_tick", &self.capture_tick.load(Ordering::Relaxed))
+            .field("part_capture_tick", &self.part_capture_tick.len())
+            .field("image_ticks", &self.image_ticks.read().map_or(0, |t| t.len()))
             .field("logged", &self.logged.len())
             .field("vouches", &self.vouches.len())
             .finish()

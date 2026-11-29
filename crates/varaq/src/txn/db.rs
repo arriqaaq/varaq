@@ -55,7 +55,7 @@ use crate::tree::scan::Local;
 use crate::txn::clock::Clock;
 use crate::txn::commits::Commits;
 use crate::txn::versions::Versions;
-use crate::txn::visible::{Dependencies, Reader, Seen, head_visible, visible};
+use crate::txn::visible::{Dependencies, Reader, Seen, head_visible_remembering, visible};
 use crate::txn::{Snapshots, Timestamp, Watermark, WorkerId, tuple};
 use crate::{Tree, tree::scan::Step};
 struct Gate;
@@ -734,6 +734,7 @@ impl Db {
         self.make_every_log_durable()?;
         let mut clean = false;
         let mut deferred = false;
+        let mut write_refused_full = false;
         for _ in 0..CHECKPOINT_ROUNDS {
             let pass =
                 self.tree.write_back_every_page(of.clone(), || self.make_every_log_durable())?;
@@ -742,9 +743,13 @@ impl Db {
                 clean = true;
                 break;
             }
+            write_refused_full |= pass.write_refused_full > 0;
+        }
+        if !clean && write_refused_full {
+            return Err(Error::StoreFull { limit: 0 });
         }
         if let Err(e) = self.tree.store().barrier() {
-            self.wal.poison();
+            self.wal.poison_with(&e);
             return Err(e);
         }
         let mut priors: Vec<u64> = Vec::new();
@@ -1010,8 +1015,8 @@ impl Db {
     fn help_ack(&self, writer: WorkerId, tag: u64) -> Result<bool, Error> {
         let Some(entry) = self.wal.queued(writer.0, tag)? else { return Ok(false) };
         let waits = entry.waits.iter().map(|&(on, waited)| (WorkerId(usize::from(on)), waited));
-        self.acknowledge(writer, tag, &entry, waits).map_err(|_| {
-            self.wal.poison();
+        self.acknowledge(writer, tag, &entry, waits).map_err(|e| {
+            self.wal.poison_with(&e);
             Error::LogPoisoned
         })?;
         self.helped_acks.add(1);
@@ -1254,15 +1259,15 @@ impl Ack<'_> {
                     return Ok(());
                 }
                 Ok(false) => {}
-                Err(_) => {
-                    self.db.wal.poison();
+                Err(e) => {
+                    self.db.wal.poison_with(&e);
                     return Err(Error::InDoubt);
                 }
             }
         }
         let outcome = self.db.acknowledge(self.worker, self.tag, &entry, took.iter().copied());
-        let outcome = outcome.map_err(|_| {
-            self.db.wal.poison();
+        let outcome = outcome.map_err(|e| {
+            self.db.wal.poison_with(&e);
             Error::InDoubt
         });
         if outcome.is_ok() && self.durability == Durability::Eventual {
@@ -1522,19 +1527,21 @@ impl<'a> Transaction<'a> {
         let txn = at.get();
         let head = buf.get(..tuple::CHAINED_HEADER_BYTES).ok_or(Error::Corrupt)?;
         let part = crate::wal::record::payload::UndoPart { key, head, before };
-        let mut reserved = db.wal.reserve_change(&part);
+        let mut reserved = db.wal.reserve_change(&part, buf);
         for _ in 0..db.room_attempts() {
             if !matches!(reserved, Err(Error::LogFull { .. })) || db.catalog.is_none() {
                 break;
             }
             db.make_room();
-            reserved = db.wal.reserve_change(&part);
+            reserved = db.wal.reserve_change(&part, buf);
         }
-        reserved?;
-        let undo = crate::tree::TxnUndo { txn, part: &part, from };
+        let reserved = reserved?;
+        let unit = reserved.unit();
+        let undo = crate::tree::TxnUndo { txn, part: &part, from, unit };
         if !db.tree.compare_stored_and_insert_logged(key, before, buf, undo)? {
             return Ok(Wrote::Moved);
         }
+        drop(reserved);
         if let Some(stored) = before {
             let gsn = db.wal.slots_ref().get(worker.0).map_or(u64::MAX, |s| s.clock.now());
             db.tree.transferred(stored, gsn);
@@ -1657,8 +1664,9 @@ impl<'a> Transaction<'a> {
             });
         }
     }
-    fn in_doubt(&self, _cause: Error) -> Error {
-        self.db.wal.poison();
+    #[allow(clippy::needless_pass_by_value)]
+    fn in_doubt(&self, cause: Error) -> Error {
+        self.db.wal.poison_with(&cause);
         Error::InDoubt
     }
     pub fn abort(&mut self) -> Result<(), Error> {
@@ -1691,7 +1699,7 @@ impl<'a> Transaction<'a> {
                 None => db.tree.remove(key).map(|_| ()),
             };
             if let Err(e) = undone {
-                db.wal.poison();
+                db.wal.poison_with(&e);
                 return Err(e);
             }
         }
@@ -1749,13 +1757,21 @@ impl Db {
         let mut decided = Tally(0, &self.scan_rows_decided);
         let mut resolved = Tally(0, &self.scan_rows_resolved);
         let mut walks: u32 = 0;
+        let mut remembered: Option<(u16, u64, bool)> = None;
         loop {
             let mut ended = Ended::Range;
             let mut refused = None;
             next.clear();
             let heads = skip > 0 || !values;
             let mut decide = |key: &[u8], bytes: &[u8], whole: bool, payload: Option<&[u8]>| {
-                let seen = match head_visible(bytes, whole, reader, &self.commits, deps) {
+                let seen = match head_visible_remembering(
+                    bytes,
+                    whole,
+                    reader,
+                    &self.commits,
+                    deps,
+                    &mut remembered,
+                ) {
                     Ok(seen) => seen,
                     Err(e) => {
                         refused = Some(e);
@@ -1780,8 +1796,8 @@ impl Db {
                     }
                     return Step::Continue;
                 }
-                let value = match payload.map(tuple::decode).transpose() {
-                    Ok(stored) => stored.and_then(tuple::Stored::payload).unwrap_or_default(),
+                let value = match payload.map(tuple::value_of_visible).transpose() {
+                    Ok(v) => v.unwrap_or_default(),
                     Err(e) => {
                         refused = Some(e);
                         return Step::Stop;
@@ -1914,8 +1930,8 @@ impl Db {
             let part = crate::wal::record::payload::UndoPart { key, head, before: Some(stored) };
             let outcome = self
                 .wal
-                .reserve_change(&part)
-                .and_then(|()| self.tree.compare_and_remove(key, stored));
+                .reserve_collection(&part)
+                .and_then(|_reserved| self.tree.compare_and_remove(key, stored));
             let mut q = lock();
             match outcome {
                 Ok(taken) => {

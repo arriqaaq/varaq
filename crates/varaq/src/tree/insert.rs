@@ -239,7 +239,12 @@ impl Tree {
             } else {
                 value
             };
-            let (spent, refused) = match self.split_toward(key, in_leaf) {
+            let (spent, refused) = match self.split_toward(
+                key,
+                in_leaf,
+                refusals.counted < 2,
+                refusals.counted == 0,
+            ) {
                 Ok(()) => match self.try_insert(key, value, expect, undo, staged) {
                     Ok(Attempt::Inserted) => return Ok(true),
                     Ok(Attempt::Mismatch) => return Ok(false),
@@ -268,7 +273,13 @@ impl Tree {
             }
         }
     }
-    fn split_toward(&self, key: &[u8], value: &[u8]) -> Descent<()> {
+    fn split_toward(
+        &self,
+        key: &[u8],
+        value: &[u8],
+        allow_rebalance: bool,
+        allow_fault_sibling: bool,
+    ) -> Descent<()> {
         let _in_smo = self.enter_smo();
         let mut path: Vec<super::Level<'_>> = Vec::with_capacity(8);
         self.descend_trailed(key, &mut path)?;
@@ -277,12 +288,25 @@ impl Tree {
         if node.has_room_for(key, value) {
             return Ok(());
         }
+        if allow_rebalance && last > 0 && !Self::is_edge_skew(&node, key) {
+            let parent = path[last - 1].guard.read()?;
+            if let Some(split) = node.split_separator(Some(key))
+                && parent.has_room_for(&split.separator, &[0_u8; 8])
+                && self.try_rebalance_below(
+                    &path[last - 1],
+                    &path[last],
+                    &parent,
+                    key,
+                    value,
+                    allow_fault_sibling,
+                )?
+            {
+                return Ok(());
+            }
+        }
         let mut at = last;
         loop {
-            let mut lhs = Node::new(PageKind::Leaf, b"", b"");
-            let mut rhs = Node::new(PageKind::Leaf, b"", b"");
-            let split =
-                node.split_for(Some(key), &mut lhs, &mut rhs).ok_or(Error::EntryTooLarge)?;
+            let split = node.split_separator(Some(key)).ok_or(Error::EntryTooLarge)?;
             if at == 0 {
                 return self.split_root(&path[0], key);
             }
@@ -294,23 +318,343 @@ impl Tree {
             at -= 1;
         }
     }
+    fn is_edge_skew(node: &Node, key: &[u8]) -> bool {
+        match node.lower_bound(key) {
+            (i, false) if i >= node.len() => true,
+            (0, false) => true,
+            _ => false,
+        }
+    }
+    fn with_split_scratch<R>(f: impl FnOnce(&mut Node, &mut Node) -> R) -> R {
+        std::thread_local! {
+            static SCRATCH : core::cell::RefCell < (Node, Node) > =
+            core::cell::RefCell::new((Node::new(PageKind::Leaf, b"", b""),
+            Node::new(PageKind::Leaf, b"", b""),));
+        }
+        SCRATCH.with(|cell| {
+            if let Ok(mut pair) = cell.try_borrow_mut() {
+                let (lhs, rhs) = &mut *pair;
+                f(lhs, rhs)
+            } else {
+                let mut lhs = Node::new(PageKind::Leaf, b"", b"");
+                let mut rhs = Node::new(PageKind::Leaf, b"", b"");
+                f(&mut lhs, &mut rhs)
+            }
+        })
+    }
+    fn with_rebalance_scratch<R>(
+        f: impl FnOnce(&mut Node, &mut Node, &mut Node, &mut Node) -> R,
+    ) -> R {
+        std::thread_local! {
+            static REBALANCE_SCRATCH : core::cell::RefCell < [Node; 4] > =
+            core::cell::RefCell::new([Node::new(PageKind::Leaf, b"", b""),
+            Node::new(PageKind::Leaf, b"", b""), Node::new(PageKind::Leaf, b"", b""),
+            Node::new(PageKind::Inner, b"", b""),]);
+        }
+        REBALANCE_SCRATCH.with(|cell| {
+            if let Ok(mut arr) = cell.try_borrow_mut() {
+                let [left, mid, right, parent] = &mut *arr;
+                f(left, mid, right, parent)
+            } else {
+                let mut left = Node::new(PageKind::Leaf, b"", b"");
+                let mut mid = Node::new(PageKind::Leaf, b"", b"");
+                let mut right = Node::new(PageKind::Leaf, b"", b"");
+                let mut parent = Node::new(PageKind::Inner, b"", b"");
+                f(&mut left, &mut mid, &mut right, &mut parent)
+            }
+        })
+    }
+    fn with_rebalance_images<R>(
+        f: impl FnOnce(&mut Vec<u8>, &mut Vec<u8>, &mut Vec<u8>) -> R,
+    ) -> R {
+        std::thread_local! {
+            static REBALANCE_IMGS : core::cell::RefCell < [Vec < u8 >; 3] > = const {
+            core::cell::RefCell::new([Vec::new(), Vec::new(), Vec::new()]) };
+        }
+        REBALANCE_IMGS.with(|cell| {
+            if let Ok(mut arr) = cell.try_borrow_mut() {
+                let [left, right, parent] = &mut *arr;
+                f(left, right, parent)
+            } else {
+                let (mut left, mut right, mut parent) = (Vec::new(), Vec::new(), Vec::new());
+                f(&mut left, &mut right, &mut parent)
+            }
+        })
+    }
+    fn sibling_under(
+        parent_node: &Node,
+        child: ChildRef,
+        key: &[u8],
+    ) -> Option<(usize, ChildRef, bool, bool)> {
+        if parent_node.is_empty() {
+            return None;
+        }
+        let pos = parent_node.lower_bound(key).0;
+        if pos < parent_node.len() {
+            let raw: [u8; 8] = parent_node.payload_at(pos).try_into().ok()?;
+            if u64::from_le_bytes(raw) != child.raw() {
+                return None;
+            }
+            let right_was_upper = pos + 1 >= parent_node.len();
+            let right_raw = if right_was_upper {
+                parent_node.upper()
+            } else {
+                let b: [u8; 8] = parent_node.payload_at(pos + 1).try_into().ok()?;
+                u64::from_le_bytes(b)
+            };
+            Some((pos, ChildRef::from_raw(right_raw), true, right_was_upper))
+        } else {
+            if parent_node.upper() != child.raw() {
+                return None;
+            }
+            let left_pos = parent_node.len() - 1;
+            let b: [u8; 8] = parent_node.payload_at(left_pos).try_into().ok()?;
+            Some((left_pos, ChildRef::from_raw(u64::from_le_bytes(b)), false, true))
+        }
+    }
+    fn try_rebalance_below(
+        &self,
+        parent: &super::Level<'_>,
+        child: &super::Level<'_>,
+        parent_snapshot: &Node,
+        key: &[u8],
+        value: &[u8],
+        allow_fault_sibling: bool,
+    ) -> Descent<bool> {
+        enum Plan {
+            Redistribute,
+            TwoToThree { new_right_hint: usize },
+        }
+        let Some((_, cand_sib, _, _)) = Self::sibling_under(parent_snapshot, child.child, key)
+        else {
+            return Ok(false);
+        };
+        let Some(cand_sib_page) = cand_sib.page_id() else {
+            return Ok(false);
+        };
+        if self.translation.lookup(cand_sib_page).ok().flatten().is_none() {
+            if !allow_fault_sibling || self.pool.len() < 16 {
+                return Ok(false);
+            }
+            let route = crate::bufmgr::fault::Route::Parent {
+                frame: parent.resolved.frame,
+                version: parent.guard.sampled(),
+            };
+            if self.fault_predictive(cand_sib_page, route).is_err() {
+                return Ok(false);
+            }
+        }
+        if self.translation.lookup(cand_sib_page).ok().flatten().is_none() {
+            return Ok(false);
+        }
+        let mut parent_guard = parent
+            .guard
+            .clone()
+            .upgrade()
+            .inspect_err(|_| Self::refused_by(parent.resolved.latch))?;
+        self.confirm(&parent.resolved)?;
+        let mut child_guard = child
+            .guard
+            .clone()
+            .upgrade()
+            .inspect_err(|_| Self::refused_by(child.resolved.latch))?;
+        self.confirm(&child.resolved)?;
+        let parent_node = parent_guard.get();
+        let child_node = child_guard.get();
+        if !child_node.is_leaf() {
+            return Err(Stop::Retry);
+        }
+        let Some((left_pos, sib_child, sib_is_right, right_was_upper)) =
+            Self::sibling_under(&parent_node, child.child, key)
+        else {
+            return Err(Stop::Retry);
+        };
+        let Some(sib_page) = sib_child.page_id() else {
+            return Err(Stop::Retry);
+        };
+        let Some(sib_frame) = self.translation.lookup(sib_page).ok().flatten() else {
+            return Err(Stop::Retry);
+        };
+        if sib_frame == child.resolved.frame || sib_frame == parent.resolved.frame {
+            return Err(Stop::Retry);
+        }
+        let Some(sib_slot) = self.pool.slot(sib_frame) else {
+            return Err(Stop::Retry);
+        };
+        let Ok(mut sib_guard) = sib_slot.page.try_exclusive() else {
+            Self::refused_by(&sib_slot.page);
+            return Err(Stop::Retry);
+        };
+        if !self.holds_named(sib_frame, sib_page) {
+            return Err(Stop::Retry);
+        }
+        let sib_node = sib_guard.get();
+        if !sib_node.is_leaf() {
+            return Err(Stop::Retry);
+        }
+        let (left_node, right_node, left_child, right_child, left_frame, right_frame) =
+            if sib_is_right {
+                (&child_node, &sib_node, child.child, sib_child, child.resolved.frame, sib_frame)
+            } else {
+                (&sib_node, &child_node, sib_child, child.child, sib_frame, child.resolved.frame)
+            };
+        if !left_node.is_left_of(right_node) || left_node.right() != right_child.raw() {
+            return Err(Stop::Retry);
+        }
+        let outcome = Self::with_rebalance_scratch(
+            |out_left,
+             out_mid,
+             out_right,
+             new_parent|
+             -> Descent<Option<(Plan, Option<Fresh<'_>>, Vec<u8>)>> {
+                if let Some(new_sep) =
+                    left_node.redistribute_two(right_node, key, value, out_left, out_right)
+                {
+                    *new_parent = parent_node;
+                    let parent_ok = new_parent.remove_slot(left_pos)
+                        && new_parent.insert(&new_sep, &left_child.raw().to_le_bytes())
+                        && new_parent.len() == parent_node.len()
+                        && new_parent.payload_at(left_pos) == left_child.raw().to_le_bytes();
+                    if parent_ok {
+                        let _ = sib_slot.frame.warm();
+                        out_left.set_right(left_node.right());
+                        out_right.set_right(right_node.right());
+                        if sib_is_right {
+                            child_guard.overwrite(out_left);
+                            sib_guard.overwrite(out_right);
+                        } else {
+                            sib_guard.overwrite(out_left);
+                            child_guard.overwrite(out_right);
+                        }
+                        parent_guard.overwrite(new_parent);
+                        return Ok(Some((Plan::Redistribute, None, Vec::new())));
+                    }
+                }
+                if let Some((sep1, sep2)) =
+                    left_node.split_two_to_three(right_node, out_left, out_mid, out_right)
+                {
+                    let target_fits = if key <= sep1.as_slice() {
+                        out_left.has_room_for(key, value)
+                    } else if key <= sep2.as_slice() {
+                        out_mid.has_room_for(key, value)
+                    } else {
+                        out_right.has_room_for(key, value)
+                    };
+                    if !target_fits {
+                        return Ok(None);
+                    }
+                    *new_parent = parent_node;
+                    let parent_ok = new_parent.remove_slot(left_pos)
+                        && new_parent.insert(&sep1, &left_child.raw().to_le_bytes())
+                        && new_parent.insert(&sep2, &right_child.raw().to_le_bytes())
+                        && new_parent.len() == parent_node.len() + 1
+                        && (right_was_upper
+                            || new_parent.payload_at(left_pos + 2)
+                                == right_child.raw().to_le_bytes());
+                    if !parent_ok {
+                        return Ok(None);
+                    }
+                    out_right.set_right(right_node.right());
+                    let fresh = match self.allocate(out_right) {
+                        Ok(fresh) => fresh,
+                        Err(Error::Full { .. } | Error::Livelocked { .. }) => return Ok(None),
+                        Err(e) => return Err(Stop::Refuse(e)),
+                    };
+                    let new_raw = fresh.child().raw();
+                    if right_was_upper {
+                        new_parent.set_upper(new_raw);
+                    } else if !new_parent.replace_payload(left_pos + 2, &new_raw.to_le_bytes()) {
+                        self.abandon_split(&[fresh.frame()]);
+                        return Err(Stop::Refuse(Error::Corrupt));
+                    }
+                    let _ = sib_slot.frame.warm();
+                    out_mid.set_right(new_raw);
+                    out_left.set_right(right_child.raw());
+                    if sib_is_right {
+                        sib_guard.overwrite(out_mid);
+                        child_guard.overwrite(out_left);
+                    } else {
+                        child_guard.overwrite(out_mid);
+                        sib_guard.overwrite(out_left);
+                    }
+                    parent_guard.overwrite(new_parent);
+                    let alloc_img = Self::image_of_node(out_right);
+                    let hint_slot = if right_was_upper { new_parent.len() } else { left_pos + 2 };
+                    return Ok(Some((
+                        Plan::TwoToThree { new_right_hint: hint_slot },
+                        Some(fresh),
+                        alloc_img,
+                    )));
+                }
+                Ok(None)
+            },
+        )?;
+        let Some((plan, fresh, alloc_img)) = outcome else {
+            return Err(Stop::Retry);
+        };
+        Self::with_rebalance_images(|left_img, right_img, parent_img| {
+            if sib_is_right {
+                Self::image_of_into(&child_guard, left_img);
+                Self::image_of_into(&sib_guard, right_img);
+            } else {
+                Self::image_of_into(&sib_guard, left_img);
+                Self::image_of_into(&child_guard, right_img);
+            }
+            Self::image_of_into(&parent_guard, parent_img);
+            match plan {
+                Plan::Redistribute => {
+                    self.mark_smo(
+                        &[
+                            (left_frame, left_img.as_slice()),
+                            (right_frame, right_img.as_slice()),
+                            (parent.resolved.frame, parent_img.as_slice()),
+                        ],
+                        0,
+                    );
+                    drop(sib_guard);
+                    drop(child_guard);
+                    drop(parent_guard);
+                    Ok(true)
+                }
+                Plan::TwoToThree { new_right_hint } => {
+                    let fresh = fresh.ok_or(Stop::Refuse(Error::Corrupt))?;
+                    let new_page = fresh.child();
+                    self.mark_smo(
+                        &[
+                            (left_frame, left_img.as_slice()),
+                            (right_frame, right_img.as_slice()),
+                            (fresh.frame(), &alloc_img),
+                            (parent.resolved.frame, parent_img.as_slice()),
+                        ],
+                        0,
+                    );
+                    drop(fresh);
+                    drop(sib_guard);
+                    drop(child_guard);
+                    drop(parent_guard);
+                    self.record_parent_hint(parent.child, new_page, new_right_hint);
+                    Ok(true)
+                }
+            }
+        })
+    }
     fn split_root(&self, root: &super::Level<'_>, key: &[u8]) -> Descent<()> {
         let root_ref = root.child;
         let root_node = root.guard.read()?;
-        let mut lhs = Node::new(PageKind::Leaf, b"", b"");
-        let mut rhs = Node::new(PageKind::Leaf, b"", b"");
-        let split =
-            root_node.split_for(Some(key), &mut lhs, &mut rhs).ok_or(Error::EntryTooLarge)?;
         let is_leaf = root_node.is_leaf();
-        let (allocated, kept, allocated_image) = if is_leaf {
-            rhs.set_right(root_node.right());
-            let right = self.allocate(&rhs)?;
-            lhs.set_right(right.child().raw());
-            (right, lhs, Self::image_of_node(&rhs))
-        } else {
-            (self.allocate(&lhs)?, rhs, Self::image_of_node(&lhs))
-        };
-        let allocated_page = allocated;
+        let (split, allocated_page, kept, allocated_image) =
+            Self::with_split_scratch(|lhs, rhs| -> Descent<_> {
+                let split = root_node.split_for(Some(key), lhs, rhs).ok_or(Error::EntryTooLarge)?;
+                let (allocated, kept, allocated_image) = if is_leaf {
+                    rhs.set_right(root_node.right());
+                    let right = self.allocate(rhs)?;
+                    lhs.set_right(right.child().raw());
+                    (right, *lhs, Self::image_of_node(rhs))
+                } else {
+                    (self.allocate(lhs)?, *rhs, Self::image_of_node(lhs))
+                };
+                Ok((split, allocated, kept, allocated_image))
+            })?;
         let allocated = allocated_page.child();
         let mut parent =
             Node::new(PageKind::Inner, root_node.lower_fence(), root_node.upper_fence());
@@ -443,31 +787,38 @@ impl Tree {
         self.confirm(&child.resolved)?;
         let node = parent_guard.get();
         let child_node = child_guard.get();
-        let mut lhs = Node::new(PageKind::Leaf, b"", b"");
-        let mut rhs = Node::new(PageKind::Leaf, b"", b"");
-        let split =
-            child_node.split_for(Some(key), &mut lhs, &mut rhs).ok_or(Error::EntryTooLarge)?;
-        if !node.has_room_for(&split.separator, &[0_u8; 8]) {
-            return Err(Stop::Retry);
-        }
-        let (fresh, at) = if child_node.is_leaf() {
-            self.split_leaf(
-                &mut parent_guard,
-                &mut child_guard,
-                child.child,
-                key,
-                &split,
-                &mut lhs,
-                &mut rhs,
-            )?
-        } else {
-            self.split_inner(&mut parent_guard, &mut child_guard, child.child, &split, &lhs, &rhs)?
-        };
-        let allocated_image = if child_node.is_leaf() {
-            Self::image_of_node(&rhs)
-        } else {
-            Self::image_of_node(&lhs)
-        };
+        let (fresh, at, allocated_image) = Self::with_split_scratch(|lhs, rhs| -> Descent<_> {
+            let split = child_node.split_for(Some(key), lhs, rhs).ok_or(Error::EntryTooLarge)?;
+            if !node.has_room_for(&split.separator, &[0_u8; 8]) {
+                return Err(Stop::Retry);
+            }
+            let (fresh, at) = if child_node.is_leaf() {
+                self.split_leaf(
+                    &mut parent_guard,
+                    &mut child_guard,
+                    child.child,
+                    key,
+                    &split,
+                    lhs,
+                    rhs,
+                )?
+            } else {
+                self.split_inner(
+                    &mut parent_guard,
+                    &mut child_guard,
+                    child.child,
+                    &split,
+                    lhs,
+                    rhs,
+                )?
+            };
+            let allocated_image = if child_node.is_leaf() {
+                Self::image_of_node(rhs)
+            } else {
+                Self::image_of_node(lhs)
+            };
+            Ok((fresh, at, allocated_image))
+        })?;
         let new_page = fresh.child();
         let (child_image, parent_image) =
             (Self::image_of(&child_guard), Self::image_of(&parent_guard));
