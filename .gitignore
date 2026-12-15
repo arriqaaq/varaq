@@ -1,2 +1,4 @@
 /target
 /crates/web/pkg
+/integrations/tahqiq/target
+/integrations/tahqiq/Cargo.lock

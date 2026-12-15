@@ -1,0 +1,81 @@
+name: tahqiq-nightly
+
+# Every varaq config of Tahqiq (https://github.com/arriqaaq/tahqiq, configs/varaq-*.toml), run
+# against this repository's main each night, under kills, power loss and I/O errors on Tahqiq's
+# FUSE disk. Tahqiq is checked out beside this repository, as integrations/tahqiq expects, and the
+# driver is built into Tahqiq's target directory, where the configs look for it. A config fails
+# its job when any run is invalid or does not come to what the config expects (the two control
+# configs expect invalid); a failing job keeps its runs as an artifact, for `tahqiq reproduce`.
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+    inputs:
+      iterations:
+        description: Runs per config
+        default: "100"
+      tahqiq_ref:
+        description: Tahqiq branch, tag or commit
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tahqiq-nightly
+  cancel-in-progress: false
+
+jobs:
+  tahqiq:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - acks-power
+          - bank-power
+          - control-unpersisted
+          - control-unsynced
+          - eventual-kill
+          - eventual-power
+          - io-error-evict
+          - io-error
+          - list-append-junk-power
+          - list-append-power
+          - maintain-power
+          - stress-contended
+          - stress-evict
+          - stress-large
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: varaq
+      - uses: actions/checkout@v4
+        with:
+          repository: arriqaaq/tahqiq
+          ref: ${{ inputs.tahqiq_ref || 'main' }}
+          path: tahqiq
+      - name: Allow unprivileged user namespaces (the FUSE disk needs them)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tahqiq -> target
+          key: ${{ matrix.config }}
+      - name: Build Tahqiq
+        working-directory: tahqiq
+        run: cargo build --release -p tahqiq
+      - name: Build the varaq driver
+        working-directory: varaq
+        run: cargo build --release --manifest-path integrations/tahqiq/Cargo.toml --target-dir ../tahqiq/target
+      - name: Run varaq-${{ matrix.config }}
+        working-directory: tahqiq
+        run: target/release/tahqiq run -c configs/varaq-${{ matrix.config }}.toml --iterations ${{ inputs.iterations || '100' }}
+      - name: Keep the runs of a failing config
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runs-varaq-${{ matrix.config }}
+          path: tahqiq/runs
+          retention-days: 14
+          if-no-files-found: ignore

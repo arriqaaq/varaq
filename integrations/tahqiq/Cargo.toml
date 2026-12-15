@@ -1,0 +1,19 @@
+[package]
+name = "varaq-tahqiq"
+description = "A Tahqiq driver for Varaq's versioned store, on files in its data directory"
+version = "0.0.1"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "varaq-tahqiq"
+path = "src/main.rs"
+
+[dependencies]
+varaq = { path = "../../crates/varaq" }
+driver = { path = "../../../tahqiq/crates/driver" }
+types = { path = "../../../tahqiq/crates/types" }
+serde = { version = "1", features = ["derive"] }
