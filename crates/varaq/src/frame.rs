@@ -56,6 +56,12 @@ impl Sample {
     pub const fn version(self) -> u64 {
         self.0 >> STATE_BITS
     }
+    /// Whether the translation table named this frame for its page id when the word was read
+    /// (see `NAMED`).
+    #[must_use]
+    pub const fn named(self) -> bool {
+        self.0 & NAMED != 0
+    }
 }
 impl ParentHint {
     pub fn record(&self, frame: u32, slot: u32, version: u64) {
@@ -89,7 +95,19 @@ const FIELD_STORE: Ordering = Ordering::Release;
 const FIELD_LOAD: Ordering = Ordering::Acquire;
 const STATE_BITS: u32 = 8;
 const STATE_MASK: u64 = (1 << STATE_BITS) - 1;
-const STATE_ONLY: u64 = STATE_MASK;
+const STATE_ONLY: u64 = 0b11;
+/// Set in the frame word while the tree's translation table maps the frame's page id to this
+/// frame. The table sets it, under the bucket latch, after it names the frame, and clears it,
+/// under the same latch, before it stops naming the frame; a clear also moves the version on.
+/// Freeing the frame drops it; cooling and warming keep it. So a reader that sees it set in a
+/// readable word, finds the page id it wants, and rechecks the word unchanged after taking the
+/// page latch, knows the table named this frame for that page all along, with no table probe.
+/// Never set when `rp_off_named`.
+const NAMED: u64 = 1 << 7;
+const _: () = {
+    assert!(State::Cool as u64 <= STATE_ONLY);
+    assert!(NAMED & STATE_ONLY == 0 && NAMED <= STATE_MASK);
+};
 #[derive(Debug)]
 pub struct BufferFrame {
     word: AtomicU64,
@@ -231,6 +249,51 @@ impl BufferFrame {
         self.parent.clear();
         Ok(())
     }
+    /// Marks the frame named for `page`, if it is readable and holds `page`. The translation
+    /// table calls this with the bucket latch for `page` held, after it maps `page` here.
+    pub fn set_named(&self, page: PageId) {
+        if cfg!(rp_off_named) {
+            return;
+        }
+        let mut current = self.word.load(Ordering::Acquire);
+        loop {
+            let seen = Sample(current);
+            if seen.named() || !seen.state().is_readable() || !self.names(page) {
+                return;
+            }
+            match self.word.compare_exchange_weak(
+                current,
+                current | NAMED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return,
+                Err(actual) => current = actual,
+            }
+        }
+    }
+    /// Takes the named mark off, moving the version on, if the frame is marked and holds
+    /// `page`. The translation table calls this with the bucket latch for `page` held, before
+    /// it stops mapping `page` here.
+    pub fn clear_named(&self, page: PageId) {
+        let mut current = self.word.load(Ordering::Acquire);
+        loop {
+            let seen = Sample(current);
+            if !seen.named() || !self.names(page) {
+                return;
+            }
+            let next = ((seen.version() + 1) << STATE_BITS) | (current & STATE_ONLY);
+            match self.word.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return,
+                Err(actual) => current = actual,
+            }
+        }
+    }
     pub fn modified(&self, gsn: u64) {
         self.gsn.fetch_max(gsn, Ordering::Release);
     }
@@ -271,7 +334,7 @@ impl BufferFrame {
                 return Err(found);
             }
             let version = Sample(current).version() + u64::from(reissue == Reissue::Yes);
-            let next = (version << STATE_BITS) | (to as u64);
+            let next = (version << STATE_BITS) | (current & NAMED) | (to as u64);
             match self.word.compare_exchange_weak(
                 current,
                 next,
@@ -284,5 +347,70 @@ impl BufferFrame {
                 Err(actual) => current = actual,
             }
         }
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod named_tests {
+    use super::{BufferFrame, State};
+    use crate::PageId;
+    fn page(raw: u64) -> PageId {
+        PageId::new(raw).unwrap()
+    }
+    fn hot(p: PageId) -> BufferFrame {
+        let f = BufferFrame::new();
+        f.begin_load(p).unwrap();
+        f.arrive(0).unwrap();
+        f
+    }
+    /// The mark is set only on a readable frame holding the page; cooling and warming keep it;
+    /// clearing it moves the version on; freeing drops it.
+    #[test]
+    #[cfg(not(rp_off_named))]
+    fn named_mark_follows_its_rules() {
+        let (p, q) = (page(7), page(9));
+        let loading = BufferFrame::new();
+        loading.begin_load(p).unwrap();
+        loading.set_named(p);
+        assert!(!loading.sample().named(), "a loading frame is never marked");
+
+        let f = hot(p);
+        f.set_named(q);
+        assert!(!f.sample().named(), "marked only for the page it holds");
+        let before = f.sample();
+        f.set_named(p);
+        let marked = f.sample();
+        assert!(marked.named() && marked.state() == State::Hot);
+        assert_eq!(marked.version(), before.version(), "setting does not move the version");
+
+        f.cool().unwrap();
+        assert!(f.sample().named() && f.state() == State::Cool, "cooling keeps the mark");
+        f.warm().unwrap();
+        assert!(f.sample().named() && f.state() == State::Hot, "warming keeps the mark");
+
+        f.clear_named(q);
+        assert!(f.sample().named(), "a clear for another page leaves the mark");
+        f.clear_named(p);
+        let cleared = f.sample();
+        assert!(!cleared.named() && cleared.state() == State::Hot);
+        assert!(cleared.version() > marked.version(), "clearing moves the version on");
+        assert!(!f.recheck(marked), "a reader that saw the mark fails its recheck");
+
+        f.set_named(p);
+        let again = f.sample();
+        assert!(again.named());
+        assert_ne!(again, marked, "a mark set again is a different word");
+
+        f.reclaim().unwrap();
+        assert!(!f.sample().named() && f.state() == State::Free, "freeing drops the mark");
+    }
+    /// With the switch off the mark is never set, so the descent always probes the table.
+    #[test]
+    #[cfg(rp_off_named)]
+    fn named_mark_is_never_set_when_off() {
+        let p = page(7);
+        let f = hot(p);
+        f.set_named(p);
+        assert!(!f.sample().named());
     }
 }

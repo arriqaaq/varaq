@@ -12,7 +12,7 @@ const MAX_TRACKED_PAGES: usize = 4 * 1024 * 1024;
 const NODE_WORDS: usize = PAGE_SIZE / 8;
 pub type PageLatch = HybridLatch<Node, NODE_WORDS>;
 pub type PageGuard<'a> = crate::latch::ExclusiveGuard<'a, Node, NODE_WORDS>;
-#[repr(align(64))]
+#[repr(C, align(64))]
 pub struct Slot {
     pub frame: BufferFrame,
     pub page: PageLatch,
@@ -115,6 +115,18 @@ impl Drop for Slots {
                 core::ptr::drop_in_place(core::ptr::slice_from_raw_parts_mut(self.base, self.len));
                 std::alloc::dealloc(self.base.cast::<u8>(), self.layout);
             }
+        }
+    }
+}
+impl crate::bufmgr::translate::Names for Pool {
+    fn named(&self, frame: u32, page: PageId) {
+        if let Some(slot) = self.slot(frame) {
+            slot.frame.set_named(page);
+        }
+    }
+    fn unnamed(&self, frame: u32, page: PageId) {
+        if let Some(slot) = self.slot(frame) {
+            slot.frame.clear_named(page);
         }
     }
 }
@@ -538,4 +550,21 @@ pub(crate) const fn partition_holding(frames: usize, n: usize, i: usize) -> usiz
     let (base, extra) = (frames / n, frames % n);
     let wide = extra * (base + 1);
     if i < wide { i / (base + 1) } else { extra + (i - wide) / if base > 1 { base } else { 1 } }
+}
+#[cfg(test)]
+mod slot_layout_tests {
+    use super::{PageLatch, Slot};
+    /// A descent reads, per level, the frame's state word and page id, then the page latch's
+    /// version, then the page. The first three share the slot's first 64-byte line, and the
+    /// page starts on the next line.
+    #[test]
+    #[cfg(not(rp_off_latchline))]
+    fn latch_version_shares_the_frame_line() {
+        let (version, words) = PageLatch::layout();
+        let page = core::mem::offset_of!(Slot, page);
+        assert_eq!(core::mem::offset_of!(Slot, frame), 0);
+        assert_eq!(page + version, 56, "the latch version is the slot's eighth word");
+        assert_eq!(page + words, 64, "the page starts on the slot's second line");
+        assert_eq!(core::mem::size_of::<Slot>() % 64, 0);
+    }
 }

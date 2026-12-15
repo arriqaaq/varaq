@@ -429,7 +429,7 @@ impl Tree {
             slot.frame.modified(1);
         }
         self.translation
-            .insert(page, index)
+            .insert(page, index, &self.pool)
             .map_err(|_| Error::Livelocked { attempts: crate::latch::SPIN_BUDGET })?;
         Ok(Fresh {
             child: ChildRef::evicted(page),
@@ -504,6 +504,10 @@ impl Tree {
         let predicted = crate::bufmgr::translate::preferred_frame_of(hash, self.pool.len() as u32);
         let guess = self.pool.slot(predicted).ok_or(Unwind)?;
         let sampled = guess.frame.sample();
+        if Self::named_for(sampled, &guess.frame, page) && guess.frame.recheck(sampled) {
+            self.warm_if_cooling(&guess.frame, sampled)?;
+            return Ok(Some((&guess.page, predicted, sampled)));
+        }
         let Some(found) = self.lookup_noted(page, hash)? else {
             return Ok(None);
         };
@@ -523,16 +527,30 @@ impl Tree {
         {
             return Err(Unwind);
         }
-        if self.lookup_noted(page, hash)? != Some(found) {
+        if !Self::named_for(seen, &slot.frame, page)
+            && self.lookup_noted(page, hash)? != Some(found)
+        {
             return Err(Unwind);
         }
         self.warm_if_cooling(&slot.frame, seen)?;
         Ok(Some((&slot.page, found, seen)))
     }
+    /// Whether `sample`, read from `frame`, shows the frame named for `page` by the table: its
+    /// `NAMED` mark set in a readable word, and the frame's page id `page`. Trusted only
+    /// once a recheck of `sample` passes after the page latch is sampled: the mark is then
+    /// known to have stood all along (frame.rs `NAMED`), and the table probe can be skipped.
+    fn named_for(
+        sample: crate::frame::Sample,
+        frame: &crate::frame::BufferFrame,
+        page: PageId,
+    ) -> bool {
+        !cfg!(rp_off_named) && sample.named() && sample.state().is_readable() && frame.names(page)
+    }
     /// `predict` for the descent, with the page latch's version sampled inside the frame check.
     /// The frame is rechecked after the latch is sampled, so the version is `page`'s, and the
-    /// descent needs no `confirm`, which checked the same frame a second time. The last field is
-    /// true when the page sits in its preferred frame, where `maybe_promote` has nothing to do.
+    /// descent needs no `confirm`, which checked the same frame a second time. When the frame's
+    /// word carries `NAMED` (frame.rs) for `page`, the table is not probed at all. The last field
+    /// is true when the page sits in its preferred frame, where `maybe_promote` has nothing to do.
     #[allow(clippy::type_complexity)]
     fn predict_latched<'t>(
         &'t self,
@@ -545,10 +563,12 @@ impl Tree {
         let predicted = crate::bufmgr::translate::preferred_frame_of(hash, self.pool.len() as u32);
         let guess = self.pool.slot(predicted).ok_or(Unwind)?;
         let sampled = guess.frame.sample();
-        let Some(found) = self.lookup_noted(page, hash)? else {
-            return Ok(None);
-        };
-        let (slot, frame, sample) =
+        let (slot, frame, sample) = if Self::named_for(sampled, &guess.frame, page) {
+            (guess, predicted, sampled)
+        } else {
+            let Some(found) = self.lookup_noted(page, hash)? else {
+                return Ok(None);
+            };
             if found == predicted && sampled.state().is_readable() && guess.frame.names(page) {
                 (guess, predicted, sampled)
             } else {
@@ -558,7 +578,8 @@ impl Tree {
                     return Err(Unwind);
                 }
                 (slot, found, seen)
-            };
+            }
+        };
         self.warm_if_cooling(&slot.frame, sample)?;
         let guard = slot.page.optimistic().inspect_err(|_| {
             trail.refused(&slot.page);
@@ -567,7 +588,10 @@ impl Tree {
         if !slot.frame.recheck(sample) {
             return Err(Unwind);
         }
-        if frame != predicted && self.lookup_noted(page, hash)? != Some(found) {
+        if frame != predicted
+            && !Self::named_for(sample, &slot.frame, page)
+            && self.lookup_noted(page, hash)? != Some(frame)
+        {
             return Err(Unwind);
         }
         Ok(Some((Resolved { latch: &slot.page, page, frame, sample }, guard, frame == predicted)))
@@ -627,7 +651,11 @@ impl Tree {
                 && slot.frame.state().is_readable()
                 && slot.frame.page_id() == Some(page)
         };
-        match self.translation.insert_if(page, index, still, holds).map_err(|_| Error::Corrupt)? {
+        match self
+            .translation
+            .insert_if(page, index, still, holds, &self.pool)
+            .map_err(|_| Error::Corrupt)?
+        {
             crate::bufmgr::translate::Recorded::Yes => Ok(index),
             crate::bufmgr::translate::Recorded::Gone => {
                 Err(Error::FaultFailed { page, why: crate::bufmgr::fault::Why::Unnamed })
@@ -725,7 +753,7 @@ impl Tree {
             }
             return;
         }
-        if self.translation.insert(page, preferred).is_err() {
+        if self.translation.insert(page, preferred, &self.pool).is_err() {
             return;
         }
         self.pool.note_move(from, preferred);
@@ -770,7 +798,7 @@ impl Tree {
             }
             return false;
         }
-        if self.translation.insert(victim, fresh).is_err() {
+        if self.translation.insert(victim, fresh, &self.pool).is_err() {
             return false;
         }
         self.pool.note_move(frame, fresh);
@@ -1964,7 +1992,7 @@ impl Children for Tree {
         self.translation.lookup(page)
     }
     fn forget(&self, page: PageId, frame: u32) {
-        let _ = self.translation.remove_named(page, frame);
+        let _ = self.translation.remove_named(page, frame, &self.pool);
     }
     fn child_at(&self, frame: u32, slot: u32) -> Optimistic<Option<ChildRef>> {
         let s = self.pool.slot(frame).ok_or(Unwind)?;

@@ -3,6 +3,13 @@ use crate::latch::HybridLatch;
 use crate::{Optimistic, PageId, Unwind};
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering, fence};
 pub type BucketLatch = HybridLatch<[u8; 0], 0>;
+/// The frames a table names, told of each change while the bucket latch is held: `named` after
+/// the table maps a page to a frame, `unnamed` before it stops. `Pool` keeps the frame word's
+/// `NAMED` mark with these (frame.rs).
+pub trait Names {
+    fn named(&self, frame: u32, page: PageId);
+    fn unnamed(&self, frame: u32, page: PageId);
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Recorded {
     Yes,
@@ -134,8 +141,8 @@ impl Translation {
         guard.recheck()?;
         Ok(found)
     }
-    pub fn insert(&self, page: PageId, frame: u32) -> Optimistic<()> {
-        self.insert_if(page, frame, || true, |_| false).map(|_| ())
+    pub fn insert(&self, page: PageId, frame: u32, names: &impl Names) -> Optimistic<()> {
+        self.insert_if(page, frame, || true, |_| false, names).map(|_| ())
     }
     pub fn insert_if(
         &self,
@@ -143,6 +150,7 @@ impl Translation {
         frame: u32,
         still: impl Fn() -> bool,
         holds: impl Fn(u32) -> bool,
+        names: &impl Names,
     ) -> Optimistic<Recorded> {
         if frame as usize >= self.links.len() {
             return Err(Unwind);
@@ -160,7 +168,11 @@ impl Translation {
                 drop(guard);
                 return Ok(Recorded::Elsewhere(named));
             }
+            if named != frame {
+                names.unnamed(named, page);
+            }
             bucket.frame.store(frame, Ordering::Release);
+            names.named(frame, page);
             drop(guard);
             return Ok(Recorded::Yes);
         }
@@ -171,6 +183,7 @@ impl Translation {
             let next = link.next.load(Ordering::Relaxed);
             if link.page.load(Ordering::Relaxed) == target {
                 if at == frame {
+                    names.named(frame, page);
                     drop(guard);
                     return Ok(Recorded::Yes);
                 }
@@ -178,6 +191,7 @@ impl Translation {
                     drop(guard);
                     return Ok(Recorded::Elsewhere(at));
                 }
+                names.unnamed(at, page);
                 let moved = self.links.get(frame as usize).ok_or(Unwind)?;
                 moved.page.store(target, Ordering::Relaxed);
                 moved.next.store(next, Ordering::Relaxed);
@@ -189,6 +203,7 @@ impl Translation {
                     }
                 }
                 link.page.store(VACANT, Ordering::Relaxed);
+                names.named(frame, page);
                 drop(guard);
                 return Ok(Recorded::Yes);
             }
@@ -204,27 +219,35 @@ impl Translation {
             link.next.store(bucket.next.load(Ordering::Relaxed), Ordering::Relaxed);
             bucket.next.store(frame, Ordering::Release);
         }
+        names.named(frame, page);
         drop(guard);
         Ok(Recorded::Yes)
     }
     pub(crate) fn bucket_latch(&self, hash: u64) -> &BucketLatch {
         &self.bucket_of_hash(hash).latch
     }
-    pub fn remove(&self, page: PageId) -> Optimistic<bool> {
-        self.remove_where(page, None)
+    pub fn remove(&self, page: PageId, names: &impl Names) -> Optimistic<bool> {
+        self.remove_where(page, None, names)
     }
-    pub fn remove_named(&self, page: PageId, frame: u32) -> Optimistic<bool> {
-        self.remove_where(page, Some(frame))
+    pub fn remove_named(&self, page: PageId, frame: u32, names: &impl Names) -> Optimistic<bool> {
+        self.remove_where(page, Some(frame), names)
     }
-    fn remove_where(&self, page: PageId, only: Option<u32>) -> Optimistic<bool> {
+    fn remove_where(
+        &self,
+        page: PageId,
+        only: Option<u32>,
+        names: &impl Names,
+    ) -> Optimistic<bool> {
         let bucket = self.bucket_of(page);
         let guard = hold(bucket);
         let target = page.get();
         if bucket.page.load(Ordering::Relaxed) == target {
-            if only.is_some_and(|f| bucket.frame.load(Ordering::Relaxed) != f) {
+            let named = bucket.frame.load(Ordering::Relaxed);
+            if only.is_some_and(|f| named != f) {
                 drop(guard);
                 return Ok(false);
             }
+            names.unnamed(named, page);
             let head = bucket.next.load(Ordering::Relaxed);
             if head == NO_FRAME {
                 bucket.page.store(VACANT, Ordering::Release);
@@ -248,6 +271,7 @@ impl Translation {
                     drop(guard);
                     return Ok(false);
                 }
+                names.unnamed(at, page);
                 match prev {
                     None => bucket.next.store(next, Ordering::Release),
                     Some(p) => {
@@ -315,5 +339,83 @@ impl Translation {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod names_tests {
+    use super::{Names, Recorded, Translation};
+    use crate::PageId;
+    use std::cell::RefCell;
+    /// Records each call, and what the table maps the page to at that moment.
+    struct Log<'t> {
+        table: &'t Translation,
+        calls: RefCell<Vec<(&'static str, u32, u64, Option<u32>)>>,
+    }
+    impl Names for Log<'_> {
+        fn named(&self, frame: u32, page: PageId) {
+            self.note("named", frame, page);
+        }
+        fn unnamed(&self, frame: u32, page: PageId) {
+            self.note("unnamed", frame, page);
+        }
+    }
+    impl Log<'_> {
+        /// The bucket latch is held here (an optimistic lookup would be refused), so the
+        /// mapping is read with `entries`, which takes no latch.
+        fn note(&self, what: &'static str, frame: u32, page: PageId) {
+            assert!(self.table.lookup(page).is_err(), "told with the bucket latch held");
+            let now = self.table.entries().into_iter().find(|e| e.0 == page.get()).map(|e| e.1);
+            self.calls.borrow_mut().push((what, frame, page.get(), now));
+        }
+    }
+    fn page(raw: u64) -> PageId {
+        PageId::new(raw).unwrap()
+    }
+    /// `named` comes after the table maps the page to the frame, and `unnamed` before it stops,
+    /// for a new entry, a move to another frame, a stale entry replaced, and a removal; in the
+    /// bucket itself and down its chain.
+    #[test]
+    fn names_are_told_inside_each_change() {
+        let table = Translation::new(8);
+        let log = Log { table: &table, calls: RefCell::new(Vec::new()) };
+        // Pages whose hashes share a bucket, so some entries sit in the chain.
+        let pages: Vec<PageId> = {
+            let first = page(1);
+            let home = super::mix(first.get()) & table.mask;
+            (1..10_000)
+                .map(page)
+                .filter(|p| super::mix(p.get()) & table.mask == home)
+                .take(3)
+                .collect()
+        };
+        assert_eq!(pages.len(), 3);
+        for (i, &p) in pages.iter().enumerate() {
+            let frame = u32::try_from(i).unwrap();
+            table.insert(p, frame, &log).unwrap();
+        }
+        for (i, &p) in pages.iter().enumerate() {
+            let frame = u32::try_from(i).unwrap();
+            table.insert(p, frame + 4, &log).unwrap();
+        }
+        let stale = pages[2];
+        assert_eq!(
+            table.insert_if(stale, 3, || true, |_| false, &log).unwrap(),
+            Recorded::Yes,
+            "a stale entry is replaced"
+        );
+        for &p in &pages {
+            assert!(table.remove(p, &log).unwrap());
+        }
+        let calls = log.calls.into_inner();
+        for &(what, frame, raw, now) in &calls {
+            match what {
+                "named" => assert_eq!(now, Some(frame), "named after the table maps {raw}"),
+                _ => assert_eq!(now, Some(frame), "unnamed while the table still maps {raw}"),
+            }
+        }
+        let named = calls.iter().filter(|c| c.0 == "named").count();
+        let unnamed = calls.iter().filter(|c| c.0 == "unnamed").count();
+        assert_eq!((named, unnamed), (7, 7), "{calls:?}");
     }
 }

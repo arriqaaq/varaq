@@ -39,6 +39,11 @@ pub(crate) fn give_back() {
     spin();
     std::thread::yield_now();
 }
+/// `repr(C)` keeps the version word first. In a pool slot (bufmgr/pool.rs `Slot`) it then
+/// shares the 64-byte line of the frame's state word and page id, which a reader samples just
+/// before it, and the page's own words start on a line boundary. Left to itself, rustc puts the
+/// version after the 4 KiB of words, on a line of its own (`rp_off_latchline`).
+#[cfg_attr(not(rp_off_latchline), repr(C))]
 pub struct HybridLatch<T: AnyBits, const W: usize> {
     version: AtomicU64,
     words: [AtomicU64; W],
@@ -57,6 +62,12 @@ impl<T: AnyBits, const W: usize> HybridLatch<T, W> {
     }
     fn load(&self) -> u64 {
         self.version.load(Ordering::Acquire)
+    }
+    /// Byte offsets of the version word and of the first data word, for the layout test in
+    /// bufmgr/pool.rs.
+    #[cfg(test)]
+    pub(crate) const fn layout() -> (usize, usize) {
+        (core::mem::offset_of!(Self, version), core::mem::offset_of!(Self, words))
     }
     pub fn optimistic(&self) -> Optimistic<OptimisticGuard<'_, T, W>> {
         let word = self.load();
