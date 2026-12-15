@@ -679,14 +679,18 @@ node design, takes 856. Here is what is left, by category, and what closing each
 |---|---:|---:|---:|---|
 | page-id translation + latch | 192 | 185 | +7 | At the floor of PrediCache's design: a hash, one frame-word check and a version sample per level. vmcache pays for translation in the TLB instead, which callgrind does not count. |
 | in-node search | 795 | 553 | +241 | Same node layout and hints. Safe Rust's cost per read: every word is an atomic load with a bounds check (`word_or_zero`, `pair_at`, `checked_slot`: 123 of the 795), and a 4-byte head comes out of an 8-byte word by shift. Unchecked reads need `unsafe`, which the crate denies outside `latch.rs` and `pool.rs`; SIMD over the heads needs `core::arch`, also `unsafe`. |
-| leaf value copy | 194 | 40 | +154 | The 32-byte copy itself is 77 (`peek`: atomic word loads joined by funnel shifts). vmcache calls `memcpy`, which Rust cannot use on a page another thread may be writing. Most of the other 117 are the value sink's layers, which are implementation. |
+| leaf value copy | 194 | 40 | +154 | The 32-byte copy itself is 77 (`peek`: atomic word loads joined by funnel shifts). vmcache calls `memcpy`, which Rust cannot use on a page another thread may be writing. Most of the other 117 is implementation: the leaf's slot decode (about 24), `lookup_into`'s register saves (22), `read_entry`'s own steps (16), and the `Fixed` sink and `Stop` results (about 15). |
 | descent loop, retry and error plumbing | 309 | 42 | +267 | Part design: the cooling-stage check (`warm_if_cooling`, 16; LeanStore has a cooling stage, vmcache does not), the named-frame check (16), the root's latch. The rest is implementation: `descend` returns `Result<Leaf, Stop>` through memory (72), plus the retry loop, the trail and the per-level `still_routed` check. |
 | parent hint | 30 | 0 | +30 | varaq's own: eviction finds a page's parent through it. vmcache and PrediCache keep no parent hint. |
 | node kind, harness | 44 | 36 | +8 | |
 
 So, keeping safe Rust and varaq's features, what can still go is in the plumbing and the value
 sink: about 390 of their instructions are neither the 32-byte copy nor the cooling and named
-checks. How much of that a rewrite removes has not been measured. Below that, the search's bounds checks
+checks. One probe after round 4: inlining the whole descent (`descend_trailed`) into the get
+changes it by −1.2 instructions (Range64 +0.2%). So the plumbing is not call overhead. It is
+spread over many small steps: the `Stop` results, the retry loop, and register spills in a loop
+that carries a guard, a frame and a version per level. Each further cut there would be a few
+percent at most, and how much a rewrite removes in all has not been measured. Below that, the search's bounds checks
 need unchecked reads, and the cooling check and the parent hint are varaq's design.
 
 ## Correctness (round 1)
