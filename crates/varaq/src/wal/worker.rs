@@ -214,7 +214,7 @@ impl Wal {
     #[must_use]
     pub fn queued_upto(&self, worker: usize, txn: u64) -> Option<u64> {
         let queue = self.slots.get(worker)?.queue_mut().ok()?;
-        queue.iter().find(|e| e.txn == txn).map(|e| e.upto)
+        crate::wal::driver::queued_at(&queue, txn).and_then(|at| queue.get(at)).map(|e| e.upto)
     }
     pub fn queued(
         &self,
@@ -225,7 +225,15 @@ impl Wal {
             .slots
             .get(worker)
             .ok_or(Error::NoSuchFrame { index: u32::try_from(worker).unwrap_or(u32::MAX) })?;
-        Ok(slot.queue_mut()?.iter().find(|e| e.txn == txn).cloned())
+        let queue = slot.queue_mut()?;
+        Ok(crate::wal::driver::queued_at(&queue, txn).and_then(|at| queue.get(at)).cloned())
+    }
+    pub fn dequeue(&self, txn: u64) -> Result<(), Error> {
+        let mut queue = self.mine()?.queue_mut()?;
+        if let Some(at) = crate::wal::driver::queued_at(&queue, txn) {
+            queue.remove(at);
+        }
+        Ok(())
     }
     pub fn first_covered(&self, acked: impl Fn(u16, u64) -> bool) -> Result<Option<u64>, Error> {
         let slot = self.mine()?;
@@ -248,6 +256,12 @@ impl Wal {
     #[must_use]
     pub fn awaiting_ack(&self, worker: usize) -> bool {
         self.slots.get(worker).is_some_and(|s| s.queue_mut().is_ok_and(|q| !q.is_empty()))
+    }
+    #[must_use]
+    pub fn front_durable(&self, worker: usize) -> bool {
+        self.slots.get(worker).is_some_and(|s| {
+            s.queue_mut().is_ok_and(|q| q.front().is_some_and(|front| s.durable() >= front.upto))
+        })
     }
     #[must_use]
     pub fn slots_ref(&self) -> &[Slot] {

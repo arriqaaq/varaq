@@ -189,6 +189,13 @@ impl<T: AnyBits, const W: usize> HybridLatch<T, W> {
     fn load_words(&self, order: Ordering) -> [u64; W] {
         core::array::from_fn(|i| self.words[i].load(order))
     }
+    fn load_words_held(&self) -> [u64; W] {
+        let mut out = [0_u64; W];
+        unsafe {
+            core::ptr::copy_nonoverlapping(self.words.as_ptr().cast::<u64>(), out.as_mut_ptr(), W);
+        }
+        out
+    }
     fn pair_at(&self, at: usize) -> Option<(u64, u64)> {
         let first = at / 8;
         if first + 1 >= W {
@@ -499,9 +506,12 @@ pub struct SharedGuard<'a, T: AnyBits, const W: usize> {
     latch: &'a HybridLatch<T, W>,
 }
 impl<T: AnyBits, const W: usize> SharedGuard<'_, T, W> {
+    pub fn word_at(&self, w: usize) -> Optimistic<u64> {
+        self.latch.word(w).ok_or(Unwind)
+    }
     #[must_use]
     pub fn get(&self) -> T {
-        from_words::<T, W>(&self.latch.load_words(HELD))
+        from_words::<T, W>(&self.latch.load_words_held())
     }
     pub fn peek(&self, at: usize, out: &mut [u8]) -> Optimistic<()> {
         if self.latch.peek_words(at, out) { Ok(()) } else { Err(Unwind) }
@@ -525,7 +535,7 @@ pub struct ExclusiveGuard<'a, T: AnyBits, const W: usize> {
 impl<T: AnyBits, const W: usize> ExclusiveGuard<'_, T, W> {
     #[must_use]
     pub fn get(&self) -> T {
-        from_words::<T, W>(&self.latch.load_words(HELD))
+        from_words::<T, W>(&self.latch.load_words_held())
     }
     pub fn peek(&self, at: usize, out: &mut [u8]) -> Optimistic<()> {
         if self.latch.peek_words(at, out) { Ok(()) } else { Err(Unwind) }
@@ -541,7 +551,7 @@ impl<T: AnyBits, const W: usize> ExclusiveGuard<'_, T, W> {
         if into.len() != W * 8 {
             return false;
         }
-        for (word, slot) in self.latch.load_words(HELD).iter().zip(into.as_chunks_mut::<8>().0) {
+        for (word, slot) in self.latch.load_words_held().iter().zip(into.as_chunks_mut::<8>().0) {
             slot.copy_from_slice(&word.to_ne_bytes());
         }
         true
@@ -568,7 +578,7 @@ impl<T: AnyBits, const W: usize> ExclusiveGuard<'_, T, W> {
         &mut self,
         f: impl FnOnce(&mut T) -> (R, [(usize, usize); N]),
     ) -> R {
-        let mut words = self.latch.load_words(HELD);
+        let mut words = self.latch.load_words_held();
         const { assert!(align_of::<T>() <= align_of::<u64>()) };
         let value: &mut T = unsafe { &mut *words.as_mut_ptr().cast::<T>() };
         let (out, ranges) = f(value);
@@ -588,7 +598,7 @@ impl<T: AnyBits, const W: usize> ExclusiveGuard<'_, T, W> {
         self.latch.word(w)
     }
     pub fn update<R>(&mut self, f: impl FnOnce(&mut T) -> R) -> R {
-        let mut words = self.latch.load_words(HELD);
+        let mut words = self.latch.load_words_held();
         {
             const { assert!(align_of::<T>() <= align_of::<u64>()) };
             let value: &mut T = unsafe { &mut *words.as_mut_ptr().cast::<T>() };

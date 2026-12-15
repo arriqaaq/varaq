@@ -1,7 +1,8 @@
 #![allow(unsafe_code)]
 use crate::latch::AnyBits;
 pub const PAGE_SIZE: usize = 4096;
-pub(crate) const HEADER_BYTES: usize = 48;
+pub(crate) const HEADER_BYTES: usize = 48 + 4 * HINT_COUNT;
+pub(crate) const HINT_COUNT: usize = 16;
 pub const DATA_BYTES: usize = PAGE_SIZE - HEADER_BYTES;
 pub const SEPARATE_ABOVE: usize = DATA_BYTES / 8;
 #[must_use]
@@ -34,6 +35,7 @@ pub mod offsets {
     pub const UPPER: usize = 24;
     pub const RIGHT: usize = 32;
     pub const GSN: usize = 40;
+    pub const HINTS: usize = 48;
     pub const DATA: usize = super::HEADER_BYTES;
 }
 pub mod slot_layout {
@@ -282,6 +284,7 @@ pub struct Node {
     upper: u64,
     right: u64,
     gsn: u64,
+    hints: [u32; HINT_COUNT],
     data: [u8; DATA_BYTES],
 }
 unsafe impl AnyBits for Node {}
@@ -313,6 +316,7 @@ impl Node {
             upper: 0,
             right: 0,
             gsn: 0,
+            hints: [0; HINT_COUNT],
             data: [0; DATA_BYTES],
         };
         node.lower_fence = node.store(lower);
@@ -334,6 +338,7 @@ impl Node {
         self.upper = 0;
         self.right = 0;
         self.gsn = 0;
+        self.hints = [0; HINT_COUNT];
         self.lower_fence = self.store(lower);
         self.upper_fence = self.store(upper);
         self.prefix_len = shared_len(lower, upper) as u16;
@@ -623,6 +628,15 @@ impl Node {
     fn slot(&self, i: usize) -> Slot {
         let at = i * SLOT_BYTES;
         Slot::decode(&self.data[at..at + SLOT_BYTES])
+    }
+    pub(crate) fn make_hints(&mut self) {
+        let n = self.len();
+        if n > 2 * HINT_COUNT {
+            let dist = n / (HINT_COUNT + 1);
+            for i in 0..HINT_COUNT {
+                self.hints[i] = self.slot(dist * (i + 1)).head;
+            }
+        }
     }
     fn set_slot(&mut self, i: usize, s: Slot) {
         let at = i * SLOT_BYTES;
