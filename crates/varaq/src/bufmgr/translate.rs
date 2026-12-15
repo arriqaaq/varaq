@@ -82,10 +82,20 @@ pub const fn preferred_frame_of(hash: u64, frames: u32) -> u32 {
         ((hash as u128 * frames as u128) >> 64) as u32
     }
 }
+/// The hash whose high bits pick a page's preferred frame (`preferred_frame_of`). Fibonacci
+/// hashing: one multiply by 2^64/φ, where `mix` takes two multiplies and three shift-xors, and page
+/// ids, which are handed out in runs, land more evenly than under a random hash. The table's
+/// buckets stay on `mix`, so the pages that share a preferred frame, which are the ones the table
+/// holds, do not also share a bucket.
+#[inline]
+#[must_use]
+pub const fn spread(page: u64) -> u64 {
+    if cfg!(rp_off_fasthash) { mix(page) } else { page.wrapping_mul(0x9e37_79b9_7f4a_7c15) }
+}
 #[inline]
 #[must_use]
 pub const fn preferred_frame(page: PageId, frames: u32) -> u32 {
-    preferred_frame_of(mix(page.get()), frames)
+    preferred_frame_of(spread(page.get()), frames)
 }
 impl Translation {
     #[must_use]
@@ -417,5 +427,32 @@ mod names_tests {
         let named = calls.iter().filter(|c| c.0 == "named").count();
         let unnamed = calls.iter().filter(|c| c.0 == "unnamed").count();
         assert_eq!((named, unnamed), (7, 7), "{calls:?}");
+    }
+}
+#[cfg(test)]
+mod spread_tests {
+    use super::{mix, preferred_frame_of, spread};
+    /// Every preferred frame is in range, and a run of page ids as long as the pool lands evenly:
+    /// with `spread` no frame is preferred by more than three of them (the three-gap theorem
+    /// bounds the closest two of k·φ mod 1, k ≤ n, by 1/(√5·n)), where `mix` puts up to eight
+    /// on one frame. Fewer shared frames means fewer pages that only the table can find.
+    #[test]
+    fn a_run_of_pages_spreads_over_the_frames() {
+        for frames in [1_u32, 2, 3, 7, 256, 1000, 4096, 65_536] {
+            let mut by_frame = vec![0_u32; frames as usize];
+            let mut by_mix = vec![0_u32; frames as usize];
+            for page in 1..=u64::from(frames) {
+                let at = preferred_frame_of(spread(page), frames);
+                assert!(at < frames);
+                by_frame[at as usize] += 1;
+                by_mix[preferred_frame_of(mix(page), frames) as usize] += 1;
+            }
+            let most = by_frame.iter().copied().max().unwrap_or(0);
+            let most_mix = by_mix.iter().copied().max().unwrap_or(0);
+            if !cfg!(rp_off_fasthash) {
+                assert!(most <= 3, "{frames} frames: {most} pages on one frame");
+            }
+            assert!(most <= most_mix.max(3), "{frames} frames: {most} vs mix {most_mix}");
+        }
     }
 }

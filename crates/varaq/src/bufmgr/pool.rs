@@ -354,7 +354,22 @@ impl Pool {
         (mixed as usize) % self.partitions.len()
     }
     #[must_use]
+    /// A free frame for `page`, claimed for loading. As PrediCache's `allocPage` and
+    /// `handleFault` do (`buffer_manager.hpp:264`, `:290`), the page's preferred frame is tried
+    /// first, so a page that finds its frame free is found by prediction alone, with no
+    /// promotion to move it there later. That frame's entry stays in its free list until a pop
+    /// finds the frame taken and drops it, as `claim` from a promotion already leaves it, and as
+    /// PrediCache's free list does (`getFreePageHTCache`). Off (`rp_off_placehome`), the frame
+    /// comes from the free list alone.
     pub fn acquire(&self, page: PageId) -> Option<u32> {
+        if !cfg!(rp_off_placehome)
+            && let Ok(frames) = u32::try_from(self.slots.len())
+        {
+            let home = crate::bufmgr::preferred_frame(page, frames);
+            if self.claim(home, page) {
+                return Some(home);
+            }
+        }
         let start = self.partition_for(page);
         for offset in 0..self.partitions.len() {
             let p = (start + offset) % self.partitions.len();

@@ -507,16 +507,15 @@ impl Tree {
         }
     }
     fn predict(&self, page: PageId) -> Optimistic<Option<(&PageLatch, u32, crate::frame::Sample)>> {
-        let hash = crate::bufmgr::translate::mix(page.get());
         #[allow(clippy::cast_possible_truncation)]
-        let predicted = crate::bufmgr::translate::preferred_frame_of(hash, self.pool.len() as u32);
+        let predicted = crate::bufmgr::preferred_frame(page, self.pool.len() as u32);
         let guess = self.pool.slot(predicted).ok_or(Unwind)?;
         let sampled = guess.frame.sample();
         if Self::named_for(sampled, &guess.frame, page) && guess.frame.recheck(sampled) {
             self.warm_if_cooling(&guess.frame, sampled)?;
             return Ok(Some((&guess.page, predicted, sampled)));
         }
-        let Some(found) = self.lookup_noted(page, hash)? else {
+        let Some(found) = self.lookup_noted(page)? else {
             return Ok(None);
         };
         if found == predicted
@@ -535,9 +534,7 @@ impl Tree {
         {
             return Err(Unwind);
         }
-        if !Self::named_for(seen, &slot.frame, page)
-            && self.lookup_noted(page, hash)? != Some(found)
-        {
+        if !Self::named_for(seen, &slot.frame, page) && self.lookup_noted(page)? != Some(found) {
             return Err(Unwind);
         }
         self.warm_if_cooling(&slot.frame, seen)?;
@@ -565,15 +562,14 @@ impl Tree {
         page: PageId,
         trail: &mut impl Trail<'t>,
     ) -> Optimistic<Option<Found<'t>>> {
-        let hash = crate::bufmgr::translate::mix(page.get());
         #[allow(clippy::cast_possible_truncation)]
-        let predicted = crate::bufmgr::translate::preferred_frame_of(hash, self.pool.len() as u32);
+        let predicted = crate::bufmgr::preferred_frame(page, self.pool.len() as u32);
         let guess = self.pool.slot(predicted).ok_or(Unwind)?;
         let sampled = guess.frame.sample();
         let (slot, frame, sample) = if Self::named_for(sampled, &guess.frame, page) {
             (guess, predicted, sampled)
         } else {
-            let Some(found) = self.lookup_noted(page, hash)? else {
+            let Some(found) = self.lookup_noted(page)? else {
                 return Ok(None);
             };
             if found == predicted && sampled.state().is_readable() && guess.frame.names(page) {
@@ -597,7 +593,7 @@ impl Tree {
         }
         if frame != predicted
             && !Self::named_for(sample, &slot.frame, page)
-            && self.lookup_noted(page, hash)? != Some(frame)
+            && self.lookup_noted(page)? != Some(frame)
         {
             return Err(Unwind);
         }
@@ -1011,7 +1007,8 @@ impl Tree {
             }
         }
     }
-    fn lookup_noted(&self, page: PageId, hash: u64) -> Optimistic<Option<u32>> {
+    fn lookup_noted(&self, page: PageId) -> Optimistic<Option<u32>> {
+        let hash = crate::bufmgr::translate::mix(page.get());
         self.translation
             .lookup_hashed(page, hash)
             .inspect_err(|_| Self::refused_by(self.translation.bucket_latch(hash)))

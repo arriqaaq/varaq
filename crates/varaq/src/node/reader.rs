@@ -312,6 +312,35 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
             return Ok((0, n));
         }
         const { assert!(offsets::HINTS.is_multiple_of(8) && HINT_COUNT.is_multiple_of(2)) };
+        if !cfg!(rp_off_hintsearch) {
+            // The hints are sorted (make_hints samples the heads of sorted slots). `below`,
+            // the count of hints under head, by a branch-free binary search: four halvings and
+            // a last compare. `through`, the count at or under head, is the same unless hints
+            // equal head, which a short scan from `below` counts. A torn read gives other
+            // counts, still inside 0..=HINT_COUNT, and the caller's recheck fails.
+            let latch = self.guard.latch();
+            #[allow(clippy::cast_possible_truncation)]
+            let hint = |i: usize| {
+                let at = offsets::HINTS + 4 * i;
+                (latch.word_or_zero(at / 8) >> ((at % 8) * 8)) as u32
+            };
+            let (mut base, mut size) = (0, HINT_COUNT);
+            while size > 1 {
+                let half = size / 2;
+                if hint(base + half) < head {
+                    base += half;
+                }
+                size -= half;
+            }
+            let below = base + usize::from(hint(base) < head);
+            let mut through = below;
+            while through < HINT_COUNT && hint(through) == head {
+                through += 1;
+            }
+            let dist = n / (HINT_COUNT + 1);
+            let hi = if through < HINT_COUNT { (through + 1) * dist } else { n };
+            return Ok((below * dist, hi));
+        }
         if !cfg!(rp_off_search) {
             // make_hints samples the heads of sorted slots, so the hints are sorted, and the
             // first hint >= head is at the count of hints below it, the first hint > head at
@@ -702,13 +731,19 @@ mod search_tests {
         for short in [&b"a"[..], b"ab", b"abc", b"ab\0", b"a\0\0", b"abc\0", b"abcd", b"abcd\0"] {
             keys.push(short.to_vec());
         }
-        for _ in 0..400 {
-            let r = next();
-            let len = 4 + (r % 37) as usize;
-            let mut key = b"abcd".to_vec();
-            // Mostly a few distinct bytes, so keys also tie past the head, at 16 and at 20.
-            key.extend((4..len).map(|i| b"xy\0"[((r >> (i % 60)) % 3) as usize]));
-            keys.push(key);
+        // Groups of keys under one head each, from one key to a run that spans several hints,
+        // so the hints vary, and runs of equal hints straddle the head being searched.
+        let heads: Vec<[u8; 4]> = (0..24).map(|_| (next() as u32).to_be_bytes()).collect();
+        for (g, head) in heads.iter().enumerate() {
+            let group = [1, 2, 3, 40][g % 4];
+            for _ in 0..group {
+                let r = next();
+                let len = 4 + (r % 37) as usize;
+                let mut key = if g % 3 == 0 { b"abcd".to_vec() } else { head.to_vec() };
+                // Mostly a few distinct bytes, so keys also tie past the head, at 16 and 20.
+                key.extend((4..len).map(|i| b"xy\0"[((r >> (i % 60)) % 3) as usize]));
+                keys.push(key);
+            }
         }
         keys.into_iter().map(|suffix| prefix.iter().copied().chain(suffix).collect()).collect()
     }
