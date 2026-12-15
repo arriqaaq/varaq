@@ -140,6 +140,12 @@ impl BufferFrame {
     pub fn version(&self) -> u64 {
         self.sample().version()
     }
+    /// Whether the frame's page id field holds `page`, read without sampling the state again.
+    /// It means something only between a readable `sample()` and a `recheck` of it that passes.
+    #[must_use]
+    pub fn names(&self, page: PageId) -> bool {
+        self.pid.load(FIELD_LOAD) == page.get()
+    }
     #[must_use]
     pub fn page_id(&self) -> Option<PageId> {
         if self.state() == State::Free {

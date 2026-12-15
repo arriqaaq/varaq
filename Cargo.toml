@@ -18,6 +18,16 @@ libc = "0.2"
 
 [workspace.lints.rust]
 unsafe_code       = "deny"
+# Each `rp_off_*` cfg switches one read-path change on this branch back to main's code, so the
+# same source builds both ways for an A/B (study/read-path/README.md):
+#   RUSTFLAGS="--cfg rp_off_innerfence" cargo build --release
+unexpected_cfgs   = { level = "warn", check-cfg = [
+    "cfg(rp_off_innerfence)",
+    "cfg(rp_off_onecheck)",
+    "cfg(rp_off_search)",
+    "cfg(rp_off_leaffence)",
+    "cfg(rp_off_snapshot)",
+] }
 unreachable_pub   = "warn"
 rust_2018_idioms  = { level = "warn", priority = -1 }
 

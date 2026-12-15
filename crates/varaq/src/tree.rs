@@ -529,6 +529,69 @@ impl Tree {
         self.warm_if_cooling(&slot.frame, seen)?;
         Ok(Some((&slot.page, found, seen)))
     }
+    /// `predict` for the descent, with the page latch's version sampled inside the frame check.
+    /// The frame is rechecked after the latch is sampled, so the version is `page`'s, and the
+    /// descent needs no `confirm`, which checked the same frame a second time. The last field is
+    /// true when the page sits in its preferred frame, where `maybe_promote` has nothing to do.
+    #[allow(clippy::type_complexity)]
+    fn predict_latched<'t>(
+        &'t self,
+        page: PageId,
+        trail: &mut impl Trail<'t>,
+    ) -> Optimistic<Option<(Resolved<'t>, crate::OptimisticGuard<'t, Node, NODE_WORDS>, bool)>>
+    {
+        let hash = crate::bufmgr::translate::mix(page.get());
+        #[allow(clippy::cast_possible_truncation)]
+        let predicted = crate::bufmgr::translate::preferred_frame_of(hash, self.pool.len() as u32);
+        let guess = self.pool.slot(predicted).ok_or(Unwind)?;
+        let sampled = guess.frame.sample();
+        let Some(found) = self.lookup_noted(page, hash)? else {
+            return Ok(None);
+        };
+        let (slot, frame, sample) =
+            if found == predicted && sampled.state().is_readable() && guess.frame.names(page) {
+                (guess, predicted, sampled)
+            } else {
+                let slot = self.pool.slot(found).ok_or(Unwind)?;
+                let seen = slot.frame.sample();
+                if !seen.state().is_readable() || !slot.frame.names(page) {
+                    return Err(Unwind);
+                }
+                (slot, found, seen)
+            };
+        self.warm_if_cooling(&slot.frame, sample)?;
+        let guard = slot.page.optimistic().inspect_err(|_| {
+            trail.refused(&slot.page);
+            Self::refused_by(&slot.page);
+        })?;
+        if !slot.frame.recheck(sample) {
+            return Err(Unwind);
+        }
+        if frame != predicted && self.lookup_noted(page, hash)? != Some(found) {
+            return Err(Unwind);
+        }
+        Ok(Some((Resolved { latch: &slot.page, page, frame, sample }, guard, frame == predicted)))
+    }
+    /// main's resolution for the descent: `predict`, then the latch, then `confirm`
+    /// (`--cfg rp_off_onecheck`).
+    #[allow(clippy::type_complexity)]
+    fn predict_then_confirm<'t>(
+        &'t self,
+        page: PageId,
+        trail: &mut impl Trail<'t>,
+    ) -> Optimistic<Option<(Resolved<'t>, crate::OptimisticGuard<'t, Node, NODE_WORDS>, bool)>>
+    {
+        let Some((latch, frame, sample)) = self.predict(page)? else {
+            return Ok(None);
+        };
+        let resolved = Resolved { latch, page, frame, sample };
+        let guard = latch.optimistic().inspect_err(|_| {
+            trail.refused(latch);
+            Self::refused_by(latch);
+        })?;
+        self.confirm(&resolved)?;
+        Ok(Some((resolved, guard, false)))
+    }
     fn warm_if_cooling(
         &self,
         frame: &crate::frame::BufferFrame,
@@ -1156,15 +1219,29 @@ impl Tree {
         root_guard.recheck()?;
         let mut above: Option<(crate::OptimisticGuard<'_, Node, NODE_WORDS>, u32)> = None;
         let mut via = 0_usize;
+        // An inner node's fences are checked only when this descent just read the page from
+        // storage. Otherwise the route is already proven: every change to a node's key range
+        // (split_below, the leaf rebalance, merge.rs) holds the parent's exclusive latch, so it
+        // bumps the parent's version, and `still_routed` rechecks the parent after this node's
+        // version is sampled. LeanStore, vmcache and PrediCache descend the same way. A leaf's
+        // range changes the same way (split_below, the rebalance with a sibling taken from the
+        // same parent, merges with siblings taken from the parent), so its fences are checked
+        // on the same terms, unless rp_off_leaffence.
+        let mut just_read = false;
         let still_routed =
             |above: &Option<(crate::OptimisticGuard<'_, Node, NODE_WORDS>, u32)>| match above {
                 Some((parent, _)) => parent.recheck(),
                 None => root_guard.recheck(),
             };
         loop {
-            let resolved = {
+            let (resolved, guard, preferred) = {
                 let page = child.page_id().ok_or(Unwind)?;
-                let Some((latch, frame, sample)) = self.predict(page)? else {
+                let found = if cfg!(rp_off_onecheck) {
+                    self.predict_then_confirm(page, trail)?
+                } else {
+                    self.predict_latched(page, trail)?
+                };
+                let Some(found) = found else {
                     still_routed(&above)?;
                     let route = match &above {
                         Some((parent, frame)) => {
@@ -1173,16 +1250,12 @@ impl Tree {
                         None => Route::Root { version: root_guard.sampled() },
                     };
                     self.fault_predictive(page, route)?;
+                    just_read = true;
                     continue;
                 };
-                Resolved { latch, page, frame, sample }
+                found
             };
             let (latch, here, here_frame) = (resolved.latch, resolved.page, resolved.frame);
-            let guard = latch.optimistic().inspect_err(|_| {
-                trail.refused(latch);
-                Self::refused_by(latch);
-            })?;
-            self.confirm(&resolved)?;
             still_routed(&above)?;
             if let Some((_, parent_frame)) = &above {
                 self.note_parent(*parent_frame, here_frame, via);
@@ -1190,7 +1263,8 @@ impl Tree {
             let node = NodeRef::new(&guard);
             let kind = node.kind()?;
             if kind == PageKind::Leaf as u8 {
-                if !node.covers(key)? {
+                let check_fences = cfg!(rp_off_leaffence) || just_read;
+                if check_fences && !node.covers(key)? {
                     guard.recheck()?;
                     return Err(Stop::Misrouted);
                 }
@@ -1207,14 +1281,18 @@ impl Tree {
                 guard.recheck()?;
                 return Err(Stop::Refuse(Error::Corrupt));
             }
-            if !node.covers(key)? {
+            let check_fences = cfg!(rp_off_innerfence) || just_read;
+            if check_fences && !node.covers(key)? {
                 guard.recheck()?;
                 return Err(Stop::Misrouted);
             }
+            just_read = false;
             let (next, slot) = Self::child_of(&node, key)?;
             guard.recheck()?;
             trail.pass(Level { child, resolved, guard: guard.clone() });
-            self.maybe_promote(here, here_frame);
+            if !preferred {
+                self.maybe_promote(here, here_frame);
+            }
             above = Some((guard, here_frame));
             via = slot;
             child = next;
@@ -1528,6 +1606,13 @@ impl Tree {
         node: &NodeRef<'_, '_, N>,
         key: &[u8],
     ) -> Optimistic<(ChildRef, usize)> {
+        if !cfg!(rp_off_search) {
+            let (at, _, n) = node.lower_bound_counted(key)?;
+            if at >= n {
+                return Ok((ChildRef::from_raw(node.upper()?), n));
+            }
+            return Ok((ChildRef::from_raw(node.child_at(at)?), at));
+        }
         let (at, _) = node.lower_bound(key)?;
         let n = node.len()?;
         if at >= n {

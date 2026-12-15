@@ -442,6 +442,21 @@ impl<'a, T: AnyBits, const W: usize> OptimisticGuard<'a, T, W> {
     pub fn read_pair(&self, at: usize) -> Optimistic<(u64, u64)> {
         self.latch.pair_at(at).ok_or(Unwind)
     }
+    /// Words from..to of the value into the same bytes of `into` (bytes 8 * from..8 * to),
+    /// as peek reads them, for a recheck to vouch for. False, and nothing read, when the words
+    /// are not inside the value and `into`.
+    #[must_use]
+    pub fn words_into(&self, from: usize, to: usize, into: &mut [u8]) -> bool {
+        let (Some(words), Some(out)) =
+            (self.latch.words.get(from..to), into.get_mut(from * 8..to * 8))
+        else {
+            return false;
+        };
+        for (out, word) in out.as_chunks_mut::<8>().0.iter_mut().zip(words) {
+            *out = word.load(Ordering::Relaxed).to_le_bytes();
+        }
+        true
+    }
     pub fn read_bytes_unvalidated<const N: usize>(&self, at: usize) -> Optimistic<[u8; N]> {
         self.latch.peek_fixed::<N>(at).ok_or(Unwind)
     }
@@ -634,5 +649,55 @@ impl<T: AnyBits, const W: usize> Drop for ExclusiveGuard<'_, T, W> {
                 Err(now) => word = now,
             }
         }
+    }
+}
+#[cfg(test)]
+mod peek_tests {
+    use super::HybridLatch;
+    /// peek_words gives the page's bytes at..at + len for every start and length in a small
+    /// page, in both of its paths (up to SHORT bytes, and longer), against the plain bytes.
+    #[test]
+    fn peek_words_matches_the_bytes() {
+        const W: usize = 8;
+        let page: [u8; W * 8] =
+            core::array::from_fn(|i| (i as u8).wrapping_mul(37).wrapping_add(11));
+        let latch = HybridLatch::<[u8; W * 8], W>::new(page);
+        for at in 0..=W * 8 {
+            for len in 0..=W * 8 - at {
+                let mut out = vec![0xAA_u8; len];
+                assert!(latch.peek_words(at, &mut out), "at {at} len {len} is inside the page");
+                assert_eq!(out, page[at..at + len], "at {at} len {len}");
+            }
+            let mut over = vec![0_u8; W * 8 - at + 1];
+            assert!(!latch.peek_words(at, &mut over), "at {at} past the page is refused");
+        }
+    }
+    /// words_into fills exactly bytes 8 * from..8 * to with the page's bytes, for every word
+    /// range, and refuses (writing nothing) a range past the page or past `into`.
+    #[test]
+    fn words_into_copies_the_words_in_place() {
+        const W: usize = 8;
+        let page: [u8; W * 8] =
+            core::array::from_fn(|i| (i as u8).wrapping_mul(37).wrapping_add(11));
+        let latch = HybridLatch::<[u8; W * 8], W>::new(page);
+        let guard = latch.optimistic().expect("no writer holds the latch");
+        for from in 0..=W {
+            for to in from..=W {
+                let mut into = [0xAA_u8; W * 8];
+                assert!(guard.words_into(from, to, &mut into), "words {from}..{to}");
+                assert_eq!(into[8 * from..8 * to], page[8 * from..8 * to], "words {from}..{to}");
+                assert!(into[..8 * from].iter().all(|&b| b == 0xAA), "before {from} untouched");
+                assert!(into[8 * to..].iter().all(|&b| b == 0xAA), "after {to} untouched");
+                if to > from {
+                    let mut short = vec![0xAA_u8; 8 * to - 1];
+                    assert!(!guard.words_into(from, to, &mut short), "into too short refused");
+                    assert!(short.iter().all(|&b| b == 0xAA), "refused writes nothing");
+                }
+            }
+            let mut into = [0xAA_u8; W * 8 + 8];
+            assert!(!guard.words_into(from, W + 1, &mut into), "past the page refused");
+            assert!(into.iter().all(|&b| b == 0xAA), "refused writes nothing");
+        }
+        guard.recheck().expect("nothing wrote the page");
     }
 }

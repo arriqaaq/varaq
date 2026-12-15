@@ -351,6 +351,12 @@ fn copy_entry(
     at: usize,
     out: &mut (impl ValueSink + ?Sized),
 ) -> crate::Optimistic<usize> {
+    if !cfg!(rp_off_search) {
+        return node.payload_sized(at, |len| {
+            let out = out;
+            out.sized(len)
+        });
+    }
     let (_, _, len, _, _) = node.slot(at)?;
     node.payload_at(at, out.sized(len))
 }

@@ -138,7 +138,7 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
         {
             return Err(Unwind);
         }
-        let wide = wide_of(key);
+        let wide = if cfg!(rp_off_search) { wide_of(key) } else { wide_at(key, 0) };
         let lower_below = lo_len != 0 && self.cmp_key(lo_at, lo_len, key, wide)? == Ordering::Less;
         let at_or_below = hi_len != 0 && self.cmp_key(hi_at, hi_len, key, wide)? != Ordering::Less;
         Ok(crate::calc::covers_by(lo_len == 0, lower_below, hi_len == 0, at_or_below))
@@ -185,22 +185,33 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
         self.guard.peek(offsets::DATA + from * SLOT_BYTES, out.as_mut_slice())
     }
     pub fn lower_bound(&self, key: &[u8]) -> Optimistic<(usize, bool)> {
+        let (at, found, _) = self.lower_bound_counted(key)?;
+        Ok((at, found))
+    }
+    /// `lower_bound`, and the slot count it read, for callers that need both.
+    pub fn lower_bound_counted(&self, key: &[u8]) -> Optimistic<(usize, bool, usize)> {
         use crate::node::slot_layout::HEAD;
-        let n = self.len()?;
+        let (n, p) = self.count_and_prefix()?;
         if n * SLOT_BYTES + HEADER_BYTES > W * 8 {
             return Err(Unwind);
         }
-        let p = self.prefix_len()?;
         if key.len() < p {
             let (lo_at, _) = self.fence(offsets::LOWER_FENCE)?;
             return Ok(match self.cmp_bytes(lo_at, key.len(), key)? {
-                Ordering::Less => (n, false),
-                Ordering::Equal | Ordering::Greater => (0, false),
+                Ordering::Less => (n, false, n),
+                Ordering::Equal | Ordering::Greater => (0, false, n),
             });
         }
         let suffix = &key[p..];
-        let head = crate::node::head_of(suffix);
-        let wide = wide_of(suffix);
+        let (head, wide) = if cfg!(rp_off_search) {
+            (crate::node::head_of(suffix), wide_of(suffix))
+        } else {
+            // head_of(suffix) is the top four bytes of wide_of(suffix): both zero-pad the
+            // suffix's first bytes, to four and to sixteen.
+            let wide = wide_at(key, p);
+            #[allow(clippy::cast_possible_truncation)]
+            ((wide >> 96) as u32, wide)
+        };
         let (lo, hi) = self.hinted_range(n, head)?;
         const {
             assert!(
@@ -223,7 +234,18 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
                 other => other,
             })
         })?;
-        Ok((lo + at, found))
+        Ok((lo + at, found, n))
+    }
+    /// The slot count and prefix length, from the header's first two words.
+    fn count_and_prefix(&self) -> Optimistic<(usize, usize)> {
+        if cfg!(rp_off_search) {
+            return Ok((self.len()?, self.prefix_len()?));
+        }
+        const { assert!(offsets::COUNT == 4 && offsets::PREFIX_LEN == 10) };
+        let count = (self.guard.word(0)? >> 32) & 0xFFFF;
+        let prefix = (self.guard.word(1)? >> 16) & 0xFFFF;
+        #[allow(clippy::cast_possible_truncation)]
+        Ok((count as usize, prefix as usize))
     }
     fn hinted_range(&self, n: usize, head: u32) -> Optimistic<(usize, usize)> {
         use crate::node::HINT_COUNT;
@@ -231,6 +253,24 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
             return Ok((0, n));
         }
         const { assert!(offsets::HINTS.is_multiple_of(8) && HINT_COUNT.is_multiple_of(2)) };
+        if !cfg!(rp_off_search) {
+            // make_hints samples the heads of sorted slots, so the hints are sorted, and the
+            // first hint >= head is at the count of hints below it, the first hint > head at
+            // the count of hints at or below it: the two positions the scans below find. A
+            // torn read gives other counts, still inside 0..=HINT_COUNT, and its recheck fails.
+            let (mut below, mut through) = (0, 0);
+            for w in 0..HINT_COUNT / 2 {
+                let word = self.guard.word(offsets::HINTS / 8 + w)?;
+                #[allow(clippy::cast_possible_truncation)]
+                for h in [word as u32, (word >> 32) as u32] {
+                    below += usize::from(h < head);
+                    through += usize::from(h <= head);
+                }
+            }
+            let dist = n / (HINT_COUNT + 1);
+            let hi = if through < HINT_COUNT { (through + 1) * dist } else { n };
+            return Ok((below * dist, hi));
+        }
         let mut hints = [0_u32; HINT_COUNT];
         for w in 0..HINT_COUNT / 2 {
             let word = self.guard.word(offsets::HINTS / 8 + w)?;
@@ -251,6 +291,19 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
     fn cmp_key(&self, at: usize, len: usize, needle: &[u8], wide: u128) -> Optimistic<Ordering> {
         if let Some(order) = cmp_wide(self.key_wide(at, len)?, len, wide, needle.len()) {
             return Ok(order);
+        }
+        if !cfg!(rp_off_search) {
+            // Both keys are at least WIDE long past `off` here (cmp_wide found them equal and
+            // both that long), so wide_at reads the needle's next sixteen bytes in one load.
+            let mut off = WIDE;
+            loop {
+                let next = self.key_wide(at + off, len - off)?;
+                let theirs = wide_at(needle, off);
+                if let Some(order) = cmp_wide(next, len - off, theirs, needle.len() - off) {
+                    return Ok(order);
+                }
+                off += WIDE;
+            }
         }
         let (mut at, mut len, mut needle) = (at + WIDE, len - WIDE, &needle[WIDE..]);
         loop {
@@ -355,6 +408,34 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
         self.guard.peek(at + key_len, &mut out[..take])?;
         Ok(payload_len)
     }
+    /// Slot `i`'s payload when it is eight bytes (an inner node's child), as payload_at reads
+    /// it little-endian, from the one or two words it spans.
+    pub fn child_at(&self, i: usize) -> Optimistic<u64> {
+        let (at, key_len, payload_len, _, _) = self.slot(i)?;
+        if payload_len != 8 {
+            return Err(Unwind);
+        }
+        // checked_slot bounds from + 8 by the page, so a pair at an unaligned `from` fits.
+        let from = at + key_len;
+        let shift = (from % 8) * 8;
+        if shift == 0 {
+            return self.guard.word(from / 8);
+        }
+        let (low, high) = self.guard.read_pair(from - from % 8)?;
+        Ok((low >> shift) | (high << (64 - shift)))
+    }
+    /// payload_at into the buffer `sized` gives for the payload's length, reading the slot once.
+    pub fn payload_sized<'o>(
+        &self,
+        i: usize,
+        sized: impl FnOnce(usize) -> &'o mut [u8],
+    ) -> Optimistic<usize> {
+        let (at, key_len, payload_len, _, _) = self.slot(i)?;
+        let out = sized(payload_len);
+        let take = payload_len.min(out.len());
+        self.guard.peek(at + key_len, &mut out[..take])?;
+        Ok(payload_len)
+    }
     pub fn payload_equals(&self, i: usize, want: &[u8]) -> Optimistic<bool> {
         let (at, key_len, payload_len, _, _) = self.slot(i)?;
         if payload_len != want.len() {
@@ -389,6 +470,20 @@ pub(crate) fn wide_of(key: &[u8]) -> u128 {
     let n = key.len().min(WIDE);
     buf[..n].copy_from_slice(&key[..n]);
     u128::from_be_bytes(buf)
+}
+/// wide_of(&key[from..]), with one load when sixteen bytes follow `from`, or when the key is
+/// sixteen bytes long at all: then the rest is the end of its last sixteen bytes, shifted up.
+#[inline]
+#[must_use]
+pub(crate) fn wide_at(key: &[u8], from: usize) -> u128 {
+    let rest = key.get(from..).unwrap_or_default();
+    if let Some(first) = rest.first_chunk::<WIDE>() {
+        return u128::from_be_bytes(*first);
+    }
+    match key.last_chunk::<WIDE>() {
+        Some(last) if !rest.is_empty() => u128::from_be_bytes(*last) << ((WIDE - rest.len()) * 8),
+        _ => wide_of(rest),
+    }
 }
 #[inline]
 #[must_use]
@@ -437,4 +532,28 @@ pub(crate) fn slot_fields(pair: u128, byte: usize) -> (usize, usize, usize, u32,
         field(HEAD) as u32,
         field(FLAGS) as u16,
     )
+}
+#[cfg(test)]
+mod wide_tests {
+    use super::{WIDE, wide_at, wide_of};
+    /// wide_at(key, from) is wide_of(&key[from..]) for every split of keys of length 0..40, and
+    /// its top four bytes are head_of of the same bytes, which lower_bound relies on.
+    #[test]
+    fn wide_at_is_wide_of_the_rest() {
+        for len in 0..40_usize {
+            let key: Vec<u8> =
+                (0..len).map(|i| (i as u8).wrapping_mul(29).wrapping_add(200)).collect();
+            for from in 0..=len {
+                let wide = wide_at(&key, from);
+                assert_eq!(wide, wide_of(&key[from..]), "len {len} from {from}");
+                assert_eq!(
+                    (wide >> 96) as u32,
+                    crate::node::head_of(&key[from..]),
+                    "len {len} from {from}"
+                );
+            }
+            assert_eq!(wide_at(&key, len + 1), 0, "past the end reads as empty");
+        }
+        assert_eq!(WIDE, 16);
+    }
 }
