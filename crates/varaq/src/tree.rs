@@ -53,6 +53,14 @@ pub(crate) struct Resolved<'t> {
     pub(crate) frame: u32,
     pub(crate) sample: crate::frame::Sample,
 }
+/// A resolved page on the descent: the page, its optimistic guard, whether it sat in its
+/// preferred frame, and its frame when the resolution had it in hand.
+type Found<'t> = (
+    Resolved<'t>,
+    crate::OptimisticGuard<'t, Node, NODE_WORDS>,
+    bool,
+    Option<&'t crate::frame::BufferFrame>,
+);
 pub struct Tree {
     pool: Pool,
     store: std::sync::Arc<dyn PageStore>,
@@ -556,8 +564,7 @@ impl Tree {
         &'t self,
         page: PageId,
         trail: &mut impl Trail<'t>,
-    ) -> Optimistic<Option<(Resolved<'t>, crate::OptimisticGuard<'t, Node, NODE_WORDS>, bool)>>
-    {
+    ) -> Optimistic<Option<Found<'t>>> {
         let hash = crate::bufmgr::translate::mix(page.get());
         #[allow(clippy::cast_possible_truncation)]
         let predicted = crate::bufmgr::translate::preferred_frame_of(hash, self.pool.len() as u32);
@@ -594,17 +601,16 @@ impl Tree {
         {
             return Err(Unwind);
         }
-        Ok(Some((Resolved { latch: &slot.page, page, frame, sample }, guard, frame == predicted)))
+        let resolved = Resolved { latch: &slot.page, page, frame, sample };
+        Ok(Some((resolved, guard, frame == predicted, Some(&slot.frame))))
     }
     /// main's resolution for the descent: `predict`, then the latch, then `confirm`
     /// (`--cfg rp_off_onecheck`).
-    #[allow(clippy::type_complexity)]
     fn predict_then_confirm<'t>(
         &'t self,
         page: PageId,
         trail: &mut impl Trail<'t>,
-    ) -> Optimistic<Option<(Resolved<'t>, crate::OptimisticGuard<'t, Node, NODE_WORDS>, bool)>>
-    {
+    ) -> Optimistic<Option<Found<'t>>> {
         let Some((latch, frame, sample)) = self.predict(page)? else {
             return Ok(None);
         };
@@ -614,7 +620,7 @@ impl Tree {
             Self::refused_by(latch);
         })?;
         self.confirm(&resolved)?;
-        Ok(Some((resolved, guard, false)))
+        Ok(Some((resolved, guard, false, None)))
     }
     fn warm_if_cooling(
         &self,
@@ -876,12 +882,18 @@ impl Tree {
             };
         }
         let leaf = NodeRef::new(&leaf_guard);
-        let (at, hit) = leaf.lower_bound(key)?;
+        let (at, hit) = if cfg!(rp_off_lbinline) {
+            leaf.lower_bound(key)?
+        } else {
+            let (at, hit, _) = leaf.lower_bound_counted(key)?;
+            (at, hit)
+        };
         if !hit {
             leaf_guard.recheck()?;
             return Ok(None);
         }
-        let flags = leaf.slot(at)?.4;
+        let slot = leaf.slot(at)?;
+        let flags = slot.4;
         if !stored && flags & crate::node::flags::BLOB != 0 {
             let Some((reference, kept)) = value::Blob::read(&leaf, at)? else {
                 return Err(Stop::Retry);
@@ -896,6 +908,12 @@ impl Tree {
             .flatten()
         {
             Some(len) => len,
+            // An inline value is copied from the slot decoded above, not decoded again.
+            None if !cfg!(rp_off_slotonce) && flags & crate::node::flags::OUT_OF_LINE == 0 => leaf
+                .payload_decoded(slot, |len| {
+                    let out = out;
+                    out.sized(len)
+                })?,
             None => self.entry_value_into(&leaf, &leaf_guard, leaf_frame, (at, flags), key, out)?,
         };
         leaf_guard.recheck()?;
@@ -1245,7 +1263,8 @@ impl Tree {
         })?;
         let mut child = root_guard.read()?;
         root_guard.recheck()?;
-        let mut above: Option<(crate::OptimisticGuard<'_, Node, NODE_WORDS>, u32)> = None;
+        // The parent's guard, frame, and the frame version its translation sampled.
+        let mut above: Option<(crate::OptimisticGuard<'_, Node, NODE_WORDS>, u32, u64)> = None;
         let mut via = 0_usize;
         // An inner node's fences are checked only when this descent just read the page from
         // storage. Otherwise the route is already proven: every change to a node's key range
@@ -1256,13 +1275,16 @@ impl Tree {
         // same parent, merges with siblings taken from the parent), so its fences are checked
         // on the same terms, unless rp_off_leaffence.
         let mut just_read = false;
-        let still_routed =
-            |above: &Option<(crate::OptimisticGuard<'_, Node, NODE_WORDS>, u32)>| match above {
-                Some((parent, _)) => parent.recheck(),
-                None => root_guard.recheck(),
-            };
+        let still_routed = |above: &Option<(
+            crate::OptimisticGuard<'_, Node, NODE_WORDS>,
+            u32,
+            u64,
+        )>| match above {
+            Some((parent, _, _)) => parent.recheck(),
+            None => root_guard.recheck(),
+        };
         loop {
-            let (resolved, guard, preferred) = {
+            let (resolved, guard, preferred, child_frame) = {
                 let page = child.page_id().ok_or(Unwind)?;
                 let found = if cfg!(rp_off_onecheck) {
                     self.predict_then_confirm(page, trail)?
@@ -1272,7 +1294,7 @@ impl Tree {
                 let Some(found) = found else {
                     still_routed(&above)?;
                     let route = match &above {
-                        Some((parent, frame)) => {
+                        Some((parent, frame, _)) => {
                             Route::Parent { frame: *frame, version: parent.sampled() }
                         }
                         None => Route::Root { version: root_guard.sampled() },
@@ -1285,8 +1307,19 @@ impl Tree {
             };
             let (latch, here, here_frame) = (resolved.latch, resolved.page, resolved.frame);
             still_routed(&above)?;
-            if let Some((_, parent_frame)) = &above {
-                self.note_parent(*parent_frame, here_frame, via);
+            if let Some((_, parent_frame, parent_version)) = &above {
+                match child_frame {
+                    // The child's frame and the parent's sampled frame version are in hand:
+                    // record the hint from them rather than look both frames up again. An
+                    // older version only makes the hint stale, and `locate` checks the version
+                    // and then that the parent's slot still names this child.
+                    Some(frame) if !cfg!(rp_off_hintreuse) => {
+                        if let Ok(via) = u32::try_from(via) {
+                            frame.parent.record(*parent_frame, via, *parent_version);
+                        }
+                    }
+                    _ => self.note_parent(*parent_frame, here_frame, via),
+                }
             }
             let node = NodeRef::new(&guard);
             let kind = node.kind()?;
@@ -1321,7 +1354,7 @@ impl Tree {
             if !preferred {
                 self.maybe_promote(here, here_frame);
             }
-            above = Some((guard, here_frame));
+            above = Some((guard, here_frame, resolved.sample.version()));
             via = slot;
             child = next;
         }
@@ -1630,6 +1663,8 @@ impl Tree {
         let Ok(at) = u32::try_from(at) else { return };
         cs.frame.parent.record(pf, at, ps.frame.version());
     }
+    #[cfg_attr(not(rp_off_lbinline), inline(always))]
+    #[allow(clippy::inline_always)]
     fn child_of<const N: usize>(
         node: &NodeRef<'_, '_, N>,
         key: &[u8],

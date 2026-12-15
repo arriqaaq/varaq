@@ -6,53 +6,75 @@ const CHUNK: usize = 64;
 pub struct NodeRef<'g, 'a, const W: usize> {
     guard: Through<'g, 'a, W>,
 }
-enum Through<'g, 'a, const W: usize> {
+/// The guard a node is read under, and the latch behind it. Every kind of guard reads the
+/// latch's words the same way (latch.rs), so reads go to the latch directly; the guard kind is
+/// matched per read only under `rp_off_search2`, as on main.
+struct Through<'g, 'a, const W: usize> {
+    kind: Kind<'g, 'a, W>,
+    latch: &'a crate::latch::HybridLatch<Node, W>,
+}
+enum Kind<'g, 'a, const W: usize> {
     Optimistic(&'g OptimisticGuard<'a, Node, W>),
     Held(&'g ExclusiveGuard<'a, Node, W>),
     Shared(&'g SharedGuard<'a, Node, W>),
 }
-impl<const W: usize> Through<'_, '_, W> {
+impl<'a, const W: usize> Through<'_, 'a, W> {
+    const fn latch(&self) -> &'a crate::latch::HybridLatch<Node, W> {
+        self.latch
+    }
     fn peek(&self, at: usize, out: &mut [u8]) -> Optimistic<()> {
-        match self {
-            Self::Optimistic(g) => g.peek(at, out),
-            Self::Held(g) => g.peek(at, out),
-            Self::Shared(g) => g.peek(at, out),
+        if !cfg!(rp_off_search2) {
+            return if self.latch.peek_words(at, out) { Ok(()) } else { Err(Unwind) };
+        }
+        match self.kind {
+            Kind::Optimistic(g) => g.peek(at, out),
+            Kind::Held(g) => g.peek(at, out),
+            Kind::Shared(g) => g.peek(at, out),
         }
     }
     fn read_pair(&self, at: usize) -> Optimistic<(u64, u64)> {
-        match self {
-            Self::Optimistic(g) => g.read_pair(at),
-            Self::Held(g) => g.read_pair(at),
-            Self::Shared(g) => g.read_pair(at),
+        if !cfg!(rp_off_search2) {
+            return self.latch.pair_at(at).ok_or(Unwind);
+        }
+        match self.kind {
+            Kind::Optimistic(g) => g.read_pair(at),
+            Kind::Held(g) => g.read_pair(at),
+            Kind::Shared(g) => g.read_pair(at),
         }
     }
     fn word(&self, w: usize) -> Optimistic<u64> {
-        match self {
-            Self::Optimistic(g) => g.word_at(w),
-            Self::Held(g) => g.word_at(w).ok_or(Unwind),
-            Self::Shared(g) => g.word_at(w),
+        if !cfg!(rp_off_search2) {
+            return self.latch.word(w).ok_or(Unwind);
+        }
+        match self.kind {
+            Kind::Optimistic(g) => g.word_at(w),
+            Kind::Held(g) => g.word_at(w).ok_or(Unwind),
+            Kind::Shared(g) => g.word_at(w),
         }
     }
     fn read_bytes_unvalidated<const N: usize>(&self, at: usize) -> Optimistic<[u8; N]> {
-        match self {
-            Self::Optimistic(g) => g.read_bytes_unvalidated::<N>(at),
-            Self::Held(g) => g.read_bytes_unvalidated::<N>(at),
-            Self::Shared(g) => g.read_bytes_unvalidated::<N>(at),
+        if !cfg!(rp_off_search2) {
+            return self.latch.peek_fixed::<N>(at).ok_or(Unwind);
+        }
+        match self.kind {
+            Kind::Optimistic(g) => g.read_bytes_unvalidated::<N>(at),
+            Kind::Held(g) => g.read_bytes_unvalidated::<N>(at),
+            Kind::Shared(g) => g.read_bytes_unvalidated::<N>(at),
         }
     }
 }
 impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
     #[must_use]
     pub fn new(guard: &'g OptimisticGuard<'a, Node, W>) -> Self {
-        Self { guard: Through::Optimistic(guard) }
+        Self { guard: Through { kind: Kind::Optimistic(guard), latch: guard.latch() } }
     }
     #[must_use]
     pub fn held(guard: &'g ExclusiveGuard<'a, Node, W>) -> Self {
-        Self { guard: Through::Held(guard) }
+        Self { guard: Through { kind: Kind::Held(guard), latch: guard.latch() } }
     }
     #[must_use]
     pub fn shared(guard: &'g SharedGuard<'a, Node, W>) -> Self {
-        Self { guard: Through::Shared(guard) }
+        Self { guard: Through { kind: Kind::Shared(guard), latch: guard.latch() } }
     }
     fn u16_at(&self, at: usize) -> Optimistic<u16> {
         Ok(u16::from_le_bytes(self.guard.read_bytes_unvalidated::<2>(at)?))
@@ -189,6 +211,11 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
         Ok((at, found))
     }
     /// `lower_bound`, and the slot count it read, for callers that need both.
+    /// Inlined into its two callers (`lower_bound` and the descent's `child_of`), unless
+    /// rp_off_lbinline: a call per level costs a register save and restore and a result
+    /// returned through memory.
+    #[cfg_attr(not(rp_off_lbinline), inline(always))]
+    #[allow(clippy::inline_always)]
     pub fn lower_bound_counted(&self, key: &[u8]) -> Optimistic<(usize, bool, usize)> {
         use crate::node::slot_layout::HEAD;
         let (n, p) = self.count_and_prefix()?;
@@ -221,6 +248,36 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
             );
         };
         let width = hi.checked_sub(lo).ok_or(Unwind)?;
+        if !cfg!(rp_off_search2) {
+            if hi > n {
+                return Err(Unwind);
+            }
+            // The same binary search, with each probe's head read straight from the latch's
+            // words (no per-word guard dispatch, no Result) and the slot and key read only on a
+            // head tie. Every index is below n, inside the page (checked above), so
+            // word_or_zero reads a real word; a torn read only misplaces the answer, and the
+            // caller's recheck fails.
+            let latch = self.guard.latch();
+            let (mut low, mut high) = (lo, hi);
+            while low < high {
+                let mid = low + (high - low) / 2;
+                let head_at = offsets::DATA + mid * SLOT_BYTES + HEAD.0;
+                #[allow(clippy::cast_possible_truncation)]
+                let slot_head = (latch.word_or_zero(head_at / 8) >> ((head_at % 8) * 8)) as u32;
+                let order = if slot_head == head {
+                    let (at, key_len, _, _, _) = self.slot(mid)?;
+                    self.cmp_key_past_head(at, key_len, suffix, wide)?
+                } else {
+                    slot_head.cmp(&head)
+                };
+                match order {
+                    Ordering::Less => low = mid + 1,
+                    Ordering::Greater => high = mid,
+                    Ordering::Equal => return Ok((mid, true, n)),
+                }
+            }
+            return Ok((low, false, n));
+        }
         let (at, found) = crate::calc::lower_bound_by(width, |off| {
             let mid = lo + off;
             let head_at = offsets::DATA + mid * SLOT_BYTES + HEAD.0;
@@ -247,6 +304,8 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
         #[allow(clippy::cast_possible_truncation)]
         Ok((count as usize, prefix as usize))
     }
+    #[cfg_attr(not(rp_off_lbinline), inline(always))]
+    #[allow(clippy::inline_always)]
     fn hinted_range(&self, n: usize, head: u32) -> Optimistic<(usize, usize)> {
         use crate::node::HINT_COUNT;
         if n <= 2 * HINT_COUNT {
@@ -285,6 +344,34 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
         let dist = n / (HINT_COUNT + 1);
         let hi = if pos2 < HINT_COUNT { (pos2 + 1) * dist } else { n };
         Ok((pos * dist, hi))
+    }
+    /// cmp_key on a head tie: the stored key's head (its first four bytes, zero-padded) equals
+    /// the needle's. When both keys are at least four bytes long, those bytes are equal, so the
+    /// order is the order of what follows them, compared from byte four: a key of up to twenty
+    /// bytes takes one sixteen-byte step. A shorter key compares from byte zero, since padding
+    /// can make the heads of keys of different lengths tie.
+    #[inline(always)]
+    #[allow(clippy::inline_always)]
+    fn cmp_key_past_head(
+        &self,
+        at: usize,
+        len: usize,
+        needle: &[u8],
+        wide: u128,
+    ) -> Optimistic<Ordering> {
+        const HEAD: usize = 4;
+        if cfg!(rp_off_headskip) || len < HEAD || needle.len() < HEAD {
+            return self.cmp_key(at, len, needle, wide);
+        }
+        let mut off = HEAD;
+        loop {
+            let next = self.key_wide(at + off, len - off)?;
+            let theirs = wide_at(needle, off);
+            if let Some(order) = cmp_wide(next, len - off, theirs, needle.len() - off) {
+                return Ok(order);
+            }
+            off += WIDE;
+        }
     }
     #[inline(always)]
     #[allow(clippy::inline_always)]
@@ -436,6 +523,17 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
         self.guard.peek(at + key_len, &mut out[..take])?;
         Ok(payload_len)
     }
+    /// `payload_sized` for a slot the caller already decoded with `slot`.
+    pub fn payload_decoded<'o>(
+        &self,
+        (at, key_len, payload_len, _, _): (usize, usize, usize, u32, u16),
+        sized: impl FnOnce(usize) -> &'o mut [u8],
+    ) -> Optimistic<usize> {
+        let out = sized(payload_len);
+        let take = payload_len.min(out.len());
+        self.guard.peek(at + key_len, &mut out[..take])?;
+        Ok(payload_len)
+    }
     pub fn payload_equals(&self, i: usize, want: &[u8]) -> Optimistic<bool> {
         let (at, key_len, payload_len, _, _) = self.slot(i)?;
         if payload_len != want.len() {
@@ -521,6 +619,33 @@ fn checked_slot<const W: usize>(
 #[allow(clippy::cast_possible_truncation)]
 pub(crate) fn slot_fields(pair: u128, byte: usize) -> (usize, usize, usize, u32, u16) {
     use crate::node::slot_layout::{FLAGS, HEAD, KEY_LEN, OFFSET, PAYLOAD_LEN};
+    if !cfg!(rp_off_search2) {
+        // One shift brings the slot to bit 0: its first word holds the four u16 fields in
+        // order, and the head is the u32 after it.
+        const {
+            assert!(
+                OFFSET.0 == 0
+                    && KEY_LEN.0 == 2
+                    && PAYLOAD_LEN.0 == 4
+                    && FLAGS.0 == 6
+                    && HEAD.0 == 8
+                    && OFFSET.1 == 2
+                    && KEY_LEN.1 == 2
+                    && PAYLOAD_LEN.1 == 2
+                    && FLAGS.1 == 2
+                    && HEAD.1 == 4
+            );
+        };
+        let slot = pair >> (byte * 8);
+        let low = slot as u64;
+        return (
+            (low & 0xFFFF) as usize,
+            ((low >> 16) & 0xFFFF) as usize,
+            ((low >> 32) & 0xFFFF) as usize,
+            (slot >> 64) as u32,
+            (low >> 48) as u16,
+        );
+    }
     let field = |(b, width): (usize, usize)| -> u64 {
         let shifted = pair >> ((byte + b) * 8);
         (shifted as u64) & (u64::MAX >> (64 - width * 8))
@@ -555,5 +680,80 @@ mod wide_tests {
             assert_eq!(wide_at(&key, len + 1), 0, "past the end reads as empty");
         }
         assert_eq!(WIDE, 16);
+    }
+}
+#[cfg(test)]
+mod search_tests {
+    use super::NodeRef;
+    use crate::latch::HybridLatch;
+    use crate::node::{Node, PageKind};
+    use crate::tree::NODE_WORDS;
+    /// Keys built to tie on their four-byte heads: a shared start, lengths 0 to 40, and keys
+    /// shorter than four bytes whose zero-padded heads equal those of longer keys.
+    fn tying_keys(prefix: &[u8]) -> Vec<Vec<u8>> {
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut keys = Vec::new();
+        for short in [&b"a"[..], b"ab", b"abc", b"ab\0", b"a\0\0", b"abc\0", b"abcd", b"abcd\0"] {
+            keys.push(short.to_vec());
+        }
+        for _ in 0..400 {
+            let r = next();
+            let len = 4 + (r % 37) as usize;
+            let mut key = b"abcd".to_vec();
+            // Mostly a few distinct bytes, so keys also tie past the head, at 16 and at 20.
+            key.extend((4..len).map(|i| b"xy\0"[((r >> (i % 60)) % 3) as usize]));
+            keys.push(key);
+        }
+        keys.into_iter().map(|suffix| prefix.iter().copied().chain(suffix).collect()).collect()
+    }
+    /// The latch-read search (lower_bound_counted with its hints, head ties and
+    /// cmp_key_past_head) puts every probe where a sorted list of the node's keys does, and
+    /// where Node::lower_bound does, for a node with and without a prefix.
+    #[test]
+    fn lower_bound_agrees_with_a_sorted_list() {
+        for (lower, upper) in [(&b""[..], &b""[..]), (b"pre", b"pre\xff\xff\xff\xff")] {
+            let mut node = Node::new(PageKind::Leaf, lower, upper);
+            let mut stored = std::collections::BTreeSet::new();
+            for key in tying_keys(&lower[..lower.len().min(3)]) {
+                if !node.covers(&key) || stored.contains(&key) {
+                    continue;
+                }
+                if node.insert(&key, b"v") {
+                    stored.insert(key);
+                }
+            }
+            node.make_hints();
+            assert!(stored.len() > 64, "enough keys for the hints to be used: {}", stored.len());
+            let sorted: Vec<Vec<u8>> = stored.iter().cloned().collect();
+            let mut probes = sorted.clone();
+            for key in &sorted {
+                let mut longer = key.clone();
+                longer.push(0);
+                probes.push(longer);
+                let mut bumped = key.clone();
+                if let Some(last) = bumped.last_mut() {
+                    *last = last.wrapping_add(1);
+                }
+                probes.push(bumped);
+                probes.push(key[..key.len() - 1].to_vec());
+            }
+            let latch = HybridLatch::<Node, NODE_WORDS>::new(node);
+            let guard = latch.optimistic().expect("no writer holds the latch");
+            let reader = NodeRef::new(&guard);
+            let plain = guard.read().expect("nothing writes the node");
+            for probe in probes.iter().filter(|p| plain.covers(p)) {
+                let at = sorted.partition_point(|k| k < probe);
+                let want = (at, sorted.get(at) == Some(probe));
+                assert_eq!(reader.lower_bound(probe), Ok(want), "probe {probe:?}");
+                assert_eq!(plain.lower_bound(probe), want, "plain, probe {probe:?}");
+            }
+            guard.recheck().expect("nothing wrote the node");
+        }
     }
 }

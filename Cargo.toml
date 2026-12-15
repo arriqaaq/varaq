@@ -29,6 +29,12 @@ unexpected_cfgs   = { level = "warn", check-cfg = [
     "cfg(rp_off_snapshot)",
     "cfg(rp_off_named)",
     "cfg(rp_off_latchline)",
+    "cfg(rp_off_search2)",
+    "cfg(rp_off_peek)",
+    "cfg(rp_off_hintreuse)",
+    "cfg(rp_off_slotonce)",
+    "cfg(rp_off_lbinline)",
+    "cfg(rp_off_headskip)",
 ] }
 unreachable_pub   = "warn"
 rust_2018_idioms  = { level = "warn", priority = -1 }

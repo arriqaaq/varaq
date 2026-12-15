@@ -207,7 +207,7 @@ impl<T: AnyBits, const W: usize> HybridLatch<T, W> {
         }
         out
     }
-    fn pair_at(&self, at: usize) -> Option<(u64, u64)> {
+    pub(crate) fn pair_at(&self, at: usize) -> Option<(u64, u64)> {
         let first = at / 8;
         if first + 1 >= W {
             return None;
@@ -217,13 +217,19 @@ impl<T: AnyBits, const W: usize> HybridLatch<T, W> {
             self.words[first + 1].load(Ordering::Acquire),
         ))
     }
-    fn word(&self, w: usize) -> Option<u64> {
+    pub(crate) fn word(&self, w: usize) -> Option<u64> {
         if w >= W {
             return None;
         }
         Some(self.words[w].load(Ordering::Acquire))
     }
-    fn peek_fixed<const N: usize>(&self, at: usize) -> Option<[u8; N]> {
+    /// Word `w` as `word` reads it, or 0 past the end, for loops whose indices are inside the
+    /// value by construction: no branch out of the loop, and a torn read is left to the recheck.
+    #[inline]
+    pub(crate) fn word_or_zero(&self, w: usize) -> u64 {
+        self.words.get(w).map_or(0, |word| word.load(Ordering::Acquire))
+    }
+    pub(crate) fn peek_fixed<const N: usize>(&self, at: usize) -> Option<[u8; N]> {
         let end = at.checked_add(N)?;
         if end > W * 8 {
             return None;
@@ -241,7 +247,53 @@ impl<T: AnyBits, const W: usize> HybridLatch<T, W> {
         }
         Some(out)
     }
-    fn peek_words(&self, at: usize, out: &mut [u8]) -> bool {
+    /// Bytes at..at + out.len() of the words, or false past them. A value-sized copy (above
+    /// SHORT, up to FUNNEL bytes) takes `peek_funnel`; the rest is `peek_any`.
+    #[inline]
+    pub(crate) fn peek_words(&self, at: usize, out: &mut [u8]) -> bool {
+        if !cfg!(rp_off_peek) && out.len() > SHORT && out.len() <= FUNNEL {
+            return match at.checked_add(out.len()) {
+                Some(end) if end <= W * 8 => {
+                    self.peek_funnel(at, out);
+                    true
+                }
+                _ => false,
+            };
+        }
+        self.peek_any(at, out)
+    }
+    /// peek_words' funnel path for SHORT < out.len() <= FUNNEL, inside the words.
+    #[inline(always)]
+    #[allow(clippy::inline_always)]
+    fn peek_funnel(&self, at: usize, out: &mut [u8]) {
+        // Whole output words, then at most one partial. Unaligned, each output word is one
+        // funnel shift of two neighbouring covering words (`shrd` on x86-64), the high word
+        // carried to the next step, so every covering word is read once and no partial head
+        // is copied byte-wise.
+        let words = &self.words[at / 8..(at + out.len()).div_ceil(8)];
+        let skip = (at % 8) as u32 * 8;
+        let (chunks, tail) = out.as_chunks_mut::<8>();
+        let whole = chunks.len();
+        if skip == 0 {
+            for (chunk, word) in chunks.iter_mut().zip(words) {
+                *chunk = word.load(Ordering::Relaxed).to_le_bytes();
+            }
+        } else if let Some((first, rest)) = words.split_first() {
+            let mut low = first.load(Ordering::Relaxed);
+            for (chunk, next) in chunks.iter_mut().zip(rest) {
+                let high = next.load(Ordering::Relaxed);
+                *chunk = funnel(low, high, skip).to_le_bytes();
+                low = high;
+            }
+        }
+        if !tail.is_empty() {
+            let load = |w: usize| words.get(w).map_or(0, |word| word.load(Ordering::Relaxed));
+            let last = funnel(load(whole), load(whole + 1), skip).to_le_bytes();
+            copy_bytes(tail, &last[..tail.len()]);
+        }
+    }
+    #[inline(never)]
+    fn peek_any(&self, at: usize, out: &mut [u8]) -> bool {
         match at.checked_add(out.len()) {
             Some(e) if e <= W * 8 => {}
             _ => return false,
@@ -375,6 +427,10 @@ impl<T: AnyBits, const W: usize> HybridLatch<T, W> {
     }
 }
 const SHORT: usize = 16;
+/// peek_words copies up to this many bytes (a value) by funnel shifts; a longer copy (a run of
+/// slots or a heap) takes one partial head and then aligned words, cheaper per word.
+const FUNNEL: usize = 64;
+/// peek_words copies up to this many bytes through one buffer of the covering words.
 #[inline]
 pub(crate) fn copy_bytes(out: &mut [u8], from: &[u8]) {
     debug_assert_eq!(out.len(), from.len(), "copy_bytes copies like for like");
@@ -390,6 +446,12 @@ pub(crate) fn copy_bytes(out: &mut [u8], from: &[u8]) {
         8..=SHORT => fixed::<8>(out, from),
         _ => out[..n].copy_from_slice(&from[..n]),
     }
+}
+/// The 8 bytes from bit `skip` of `low`, continued into `high`; `skip` is below 64.
+#[inline(always)]
+#[allow(clippy::inline_always)]
+const fn funnel(low: u64, high: u64, skip: u32) -> u64 {
+    (((high as u128) << 64 | low as u128) >> (skip & 63)) as u64
 }
 #[inline]
 fn fixed<const N: usize>(out: &mut [u8], from: &[u8]) {
@@ -432,6 +494,10 @@ impl<T: AnyBits, const W: usize> Clone for OptimisticGuard<'_, T, W> {
     }
 }
 impl<'a, T: AnyBits, const W: usize> OptimisticGuard<'a, T, W> {
+    /// The latch this guard reads, for reads that need no per-word dispatch.
+    pub(crate) const fn latch(&self) -> &'a HybridLatch<T, W> {
+        self.latch
+    }
     pub fn recheck(&self) -> Optimistic<()> {
         if self.latch.unchanged_since(self.version) { Ok(()) } else { Err(Unwind) }
     }
@@ -531,7 +597,11 @@ impl Drop for Waiting<'_> {
 pub struct SharedGuard<'a, T: AnyBits, const W: usize> {
     latch: &'a HybridLatch<T, W>,
 }
-impl<T: AnyBits, const W: usize> SharedGuard<'_, T, W> {
+impl<'a, T: AnyBits, const W: usize> SharedGuard<'a, T, W> {
+    /// The latch this guard reads, for reads that need no per-word dispatch.
+    pub(crate) const fn latch(&self) -> &'a HybridLatch<T, W> {
+        self.latch
+    }
     pub fn word_at(&self, w: usize) -> Optimistic<u64> {
         self.latch.word(w).ok_or(Unwind)
     }
@@ -558,7 +628,11 @@ pub struct ExclusiveGuard<'a, T: AnyBits, const W: usize> {
     latch: &'a HybridLatch<T, W>,
     taken_unwinding: bool,
 }
-impl<T: AnyBits, const W: usize> ExclusiveGuard<'_, T, W> {
+impl<'a, T: AnyBits, const W: usize> ExclusiveGuard<'a, T, W> {
+    /// The latch this guard holds, for reads that need no per-word dispatch.
+    pub(crate) const fn latch(&self) -> &'a HybridLatch<T, W> {
+        self.latch
+    }
     #[must_use]
     pub fn get(&self) -> T {
         from_words::<T, W>(&self.latch.load_words_held())
@@ -666,10 +740,11 @@ impl<T: AnyBits, const W: usize> Drop for ExclusiveGuard<'_, T, W> {
 mod peek_tests {
     use super::HybridLatch;
     /// peek_words gives the page's bytes at..at + len for every start and length in a small
-    /// page, in both of its paths (up to SHORT bytes, and longer), against the plain bytes.
+    /// page, in each of its paths (up to SHORT bytes, up to FUNNEL, and longer), against the
+    /// plain bytes.
     #[test]
     fn peek_words_matches_the_bytes() {
-        const W: usize = 8;
+        const W: usize = 3 * super::FUNNEL / 8;
         let page: [u8; W * 8] =
             core::array::from_fn(|i| (i as u8).wrapping_mul(37).wrapping_add(11));
         let latch = HybridLatch::<[u8; W * 8], W>::new(page);
