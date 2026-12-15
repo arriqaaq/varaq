@@ -246,6 +246,8 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
         let hi = if pos2 < HINT_COUNT { (pos2 + 1) * dist } else { n };
         Ok((pos * dist, hi))
     }
+    #[inline(always)]
+    #[allow(clippy::inline_always)]
     fn cmp_key(&self, at: usize, len: usize, needle: &[u8], wide: u128) -> Optimistic<Ordering> {
         if let Some(order) = cmp_wide(self.key_wide(at, len)?, len, wide, needle.len()) {
             return Ok(order);
