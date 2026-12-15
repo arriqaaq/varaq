@@ -1,0 +1,22 @@
+cgi_t3_get.out: 6.57 DLmr per op over 1,200,000 ops
+
+By category (first match in the inline chain, innermost first):
+      2.96   45.1%  in-node search (child_of, lower_bound)
+      1.72   26.1%  leaf value copy out (read_entry, sink)
+      1.30   19.7%  page-id translation: predict, confirm, hash table, frame checks
+      0.59    9.0%  node header (kind)
+      0.00    0.0%  (smaller rows)
+
+By innermost varaq function (12 largest):
+       1.4   21.8%  varaq/src/latch.rs:pair_at
+       1.1   17.0%  varaq/src/node/reader.rs:wide_at
+       1.0   15.9%  varaq/src/latch.rs:word_or_zero
+       0.8   12.5%  varaq/src/frame.rs:sample
+       0.6    9.4%  varaq/src/latch.rs:word
+       0.6    9.0%  varaq/src/latch.rs:peek_fixed
+       0.5    7.2%  varaq/src/node/reader.rs:peek
+       0.4    5.4%  varaq/src/latch.rs:load
+       0.1    1.8%  varaq/src/bufmgr/translate.rs:lookup_hashed
+       0.0    0.0%  varaq/src/latch.rs:load_words_held
+       0.0    0.0%  varaq/src/node/reader.rs:wide_of
+       0.0    0.0%  varaq/src/tree.rs:descend_trailed

@@ -1,0 +1,61 @@
+# Each round-3 switch turned off alone, against t3 (all on): instructions per op (callgrind, layers bench)
+
+## no_search2
+get (phase_get, per op)
+  instructions           1726.11  2071.46 +20.0%
+full scan, per key (phase_full_scan, per op)
+  instructions            143.16   143.35  +0.1%
+Range64, per scan (phase_range64, per op)
+  instructions          20709.46 21092.32  +1.8%
+insert (phase_load_tree, per op)
+  instructions           5892.00  6205.23  +5.3%
+
+## no_peek
+get (phase_get, per op)
+  instructions           1726.11  1760.85  +2.0%
+full scan, per key (phase_full_scan, per op)
+  instructions            143.16   143.63  +0.3%
+Range64, per scan (phase_range64, per op)
+  instructions          20709.46 20933.39  +1.1%
+insert (phase_load_tree, per op)
+  instructions           5892.00  5892.00  +0.0%
+
+## no_hintreuse
+get (phase_get, per op)
+  instructions           1726.11  1733.17  +0.4%
+full scan, per key (phase_full_scan, per op)
+  instructions            143.16   143.16  +0.0%
+Range64, per scan (phase_range64, per op)
+  instructions          20709.46 20716.52  +0.0%
+insert (phase_load_tree, per op)
+  instructions           5892.00  5898.26  +0.1%
+
+## no_slotonce
+get (phase_get, per op)
+  instructions           1726.11  1788.24  +3.6%
+full scan, per key (phase_full_scan, per op)
+  instructions            143.16   143.16  +0.0%
+Range64, per scan (phase_range64, per op)
+  instructions          20709.46 20709.46  +0.0%
+insert (phase_load_tree, per op)
+  instructions           5892.00  5892.00  +0.0%
+
+## no_lbinline
+get (phase_get, per op)
+  instructions           1726.11  1917.56 +11.1%
+full scan, per key (phase_full_scan, per op)
+  instructions            143.16   143.16  +0.0%
+Range64, per scan (phase_range64, per op)
+  instructions          20709.46 20886.38  +0.9%
+insert (phase_load_tree, per op)
+  instructions           5892.00  6067.82  +3.0%
+
+## no_headskip
+get (phase_get, per op)
+  instructions           1726.11  1747.09  +1.2%
+full scan, per key (phase_full_scan, per op)
+  instructions            143.16   143.16  -0.0%
+Range64, per scan (phase_range64, per op)
+  instructions          20709.46 20741.44  +0.2%
+insert (phase_load_tree, per op)
+  instructions           5892.00  5871.50  -0.3%

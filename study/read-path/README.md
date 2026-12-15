@@ -56,6 +56,10 @@ fixes leave in place. [Not done](#not-done) has the change that would remove the
 each level of a descent, and moves the page latch's version onto the frame's cache line: a get
 drops to 2,170 instructions, with 17% fewer simulated L1d misses and 11% fewer LL misses.
 
+[Round 3](#round-3-the-search-and-its-plumbing) cuts the search and its plumbing: a get drops to
+1,726 instructions (−20.6% on round 2, −55.3% on main), inserts lose 5.0% and Range64 2.9%.
+Misses don't move.
+
 Correctness checks (details in [Correctness](#correctness-round-1)):
 - three exhaustive unit tests;
 - a differential test against `BTreeMap` that exercises both scan paths;
@@ -383,6 +387,122 @@ Correctness of round 2:
 - Tahqiq on stress-evict, stress-contended, stress-large and io-error-evict, 50 runs each: 200 of
   200 valid (`results/round2/tahqiq.txt`).
 
+## Round 3: the search and its plumbing
+
+After round 2 a get spent 2,170 instructions, 1,305 of them in the in-node search. Round 3 cuts
+instructions only; it changes no format and no protocol. Six switches:
+
+| switch | change |
+|---|---|
+| `rp_off_search2` | 8. The search reads the latch's words directly: no per-read dispatch, one-shift slot decode |
+| `rp_off_peek` | 9. Value-sized copies (17 to 64 bytes) by funnel shifts |
+| `rp_off_hintreuse` | 10. The parent hint is recorded from values the descent already holds |
+| `rp_off_slotonce` | 11. The leaf decodes the found slot once |
+| `rp_off_lbinline` | 12. The search is inlined into the descent and into the get's leaf |
+| `rp_off_headskip` | 13. On a head tie, keys are compared from byte four |
+
+**8. Direct latch reads (`node/reader.rs` `Through`, `lower_bound_counted`, `slot_fields`).**
+`Through` wrapped the three guard kinds (optimistic, held, shared) and matched on the kind for
+every word it read. All three read the same `HybridLatch` words, so `Through` now keeps the latch
+and reads it directly. Validation is unchanged: the caller rechecks the optimistic version, or
+holds the latch. The binary search reads each probe's head straight from the words and decodes
+the slot only on a head tie. `slot_fields` brings the slot to bit 0 with one shift and masks out
+the five fields, where it extracted each with its own shift.
+
+**9. Funnel-shift copies (`latch.rs` `peek_words`, `peek_funnel`).** A copy of 17 to 64 bytes (a
+value) builds each eight output bytes from the two words they span: one `shrd` on x86-64, with
+the high word carried to the next step. Round 1 tried this for every length and dropped it
+([Tried and dropped](#tried-and-dropped-shift-combined-peek_words)), because long copies (a run
+of 12-byte slots, mostly unaligned, or a leaf's heap) are cheaper as one partial head and then
+aligned words. Capped at 64 bytes, long copies keep that path. `peek_words_matches_the_bytes`
+now covers all three paths (up to 16 bytes, up to 64, longer) at every offset and length of a
+192-byte page.
+
+**10. Parent hint from the descent (`tree.rs` `descend_trailed`).** `note_parent` looked up both
+frames in the pool and reloaded the parent frame's version at each level. Translation already
+returns the child's frame, and the parent's frame version was sampled when the parent was
+translated, so the hint is recorded from those. A version older than the frame's current one only
+makes the hint stale: `locate` (`bufmgr/parent.rs`) checks the version, then checks that the
+parent's slot still names this child, and falls back otherwise.
+
+**11. One slot decode at the leaf (`tree.rs` `read_entry`, `NodeRef::payload_decoded`).** The leaf
+decoded the found slot for its flags, and `payload_sized` decoded it again to copy the value. An
+inline value is now copied from the first decode.
+
+**12. Inlined search (`lower_bound_counted`, `hinted_range`, `child_of`).** These were calls at
+every level: each saved and restored six registers and returned its result through memory. With
+`inline(always)` the search is part of the descent loop, and the get's leaf calls the inlined
+search directly. `lower_bound` keeps one out-of-line copy for every other caller.
+
+**13. Compare past the head (`node/reader.rs` `cmp_key_past_head`).** A tie means the slot's
+four-byte head (zero-padded) equals the needle's. When both keys are at least four bytes, those
+bytes are equal, so the compare starts at byte four. A key of up to 20 bytes then takes one
+16-byte step, where it took two. Shorter keys compare from byte zero, since padding lets `ab` tie
+with `ab\0`. `search_tests::lower_bound_agrees_with_a_sorted_list` checks the latch-read search
+against a sorted list and `Node::lower_bound`, on keys built to tie at the head, at byte 16 and
+at byte 20, with lengths 1 to 40. Started at byte five on purpose, the test fails.
+
+Callgrind (`results/round3/summary.txt`). `prev3` has the six switches off; it is 5 instructions
+per get over round 2's `t2`, because `peek_words`' long path is now a call (`peek_any`) on both
+sides of the switch.
+
+| per op | prev3 | round 3 | change |
+|---|---:|---:|---:|
+| get | 2,174.6 | **1,726.1** | **−20.6%** |
+| full scan, per key | 143.8 | 143.2 | −0.5% |
+| Range64, per scan | 21,334.6 | 20,709.5 | −2.9% |
+| insert (tree load) | 6,204.7 | 5,892.0 | −5.0% |
+
+Simulated misses don't move: 15.56 L1d and 6.57 LL per get, against 15.64 and 6.64.
+
+Each switch turned off alone, against all on (`results/round3/ablation.txt`):
+
+| off alone | get | full scan | Range64 | insert |
+|---|---:|---:|---:|---:|
+| `rp_off_search2` | +345.4 | +0.2 | +382.9 | +313.2 |
+| `rp_off_peek` | +34.7 | +0.5 | +223.9 | 0 |
+| `rp_off_hintreuse` | +7.1 | 0 | +7.1 | +6.3 |
+| `rp_off_slotonce` | +62.1 | 0 | 0 | 0 |
+| `rp_off_lbinline` | +191.5 | 0 | +176.9 | +175.8 |
+| `rp_off_headskip` | +21.0 | 0 | +32.0 | −20.5 |
+
+The rows overlap, so they don't add up to the total. Comparing past the head costs inserts 20.5
+instructions (0.35%), for 21 per get.
+
+Where a get's instructions go now (`results/round3/attribution_t3_get.txt`). Inlining moves some
+lines between rows (the leaf's search now sits inside `read_entry`), so compare totals across
+rounds rather than single rows.
+
+| per get | round 2 | round 3 | vmcache |
+|---|---:|---:|---:|
+| in-node search | 1,305.2 | 839.9 | 553.4 |
+| descent loop, retry and error plumbing | 345.0 | 343.4 | 42 |
+| page-id translation + latch | 272.3 | 276.0 | 185 |
+| leaf value copy | 121.0 | 192.8 | 39.9 |
+| parent hint | 69.0 | 30.0 | 0 |
+| node kind, harness | 57.0 | 44.0 | 36 |
+| **total** | **2,169.6** | **1,726.1** | **856.4** |
+
+From main's 3,857.4, gets are now down 55.3%.
+
+Tried in round 3 and dropped (all measured with callgrind, as above):
+- vectorized hint counting: more instructions than the scalar count (about 240 against 214 per
+  get when measured), and the words stored for it risk a store-forwarding stall;
+- a branch-free two-pass search over the heads (2,204.6 against about 2,100 per get);
+- copying up to 64 bytes through a stack buffer of covering words: no change;
+- funnel copies at every length: Range64 +0.9% to +2.2%;
+- a dedicated `child_at` reading two unaligned eight-byte words: +5.6 per get;
+- `peek_words` always inlined: get −6, insert −39, but Range64 +3.0%;
+- only the get's value copy always inlined: +19 per get, from register pressure in `lookup_into`.
+
+Correctness of round 3:
+- unit tests: the new search test, and `peek_words_matches_the_bytes` widened to all three copy
+  paths; both pass with every switch on and with all six off;
+- the differential test, seeds 1–20 at a 256-frame pool, all OK (`results/round3/difftest.txt`);
+- Tahqiq on stress-evict, stress-contended, stress-large and io-error-evict, 50 runs each, since
+  10 changes what eviction and merges read: 200 of 200 valid (`results/round3/tahqiq.txt`);
+- `cargo fmt` and `cargo clippy --workspace --all-targets` clean.
+
 ## Correctness (round 1)
 
 - **Unit tests** (`cargo test -p varaq --release --lib`: 3 passed):
@@ -438,6 +558,15 @@ Round 2's builds:
 ```bash
 BIN=/tmp/rp KIND=vg scripts/build_ab.sh t2 no_named=rp_off_named no_latchline=rp_off_latchline \
   prev=rp_off_named,rp_off_latchline
+```
+
+Round 3's builds:
+
+```bash
+BIN=/tmp/rp KIND=vg scripts/build_ab.sh t3 \
+  prev3=rp_off_search2,rp_off_peek,rp_off_hintreuse,rp_off_slotonce,rp_off_lbinline,rp_off_headskip \
+  no_search2=rp_off_search2 no_peek=rp_off_peek no_hintreuse=rp_off_hintreuse \
+  no_slotonce=rp_off_slotonce no_lbinline=rp_off_lbinline no_headskip=rp_off_headskip
 ```
 
 ```bash
@@ -502,6 +631,8 @@ vmcache's run (`results/callgrind/cgi_vmcache_get.*`) toggles on `phase_get` in
 - `results/tahqiq/`: per-config results.
 - `results/round2/`: round 2's A/B runs and summary, the get's attribution and misses, the
   difftest (seeds 1–20) and its coverage counts, and Tahqiq.
+- `results/round3/`: round 3's A/B runs, summary and one-switch-off table (`ablation.txt`), the
+  get's attribution and misses, the difftest (seeds 1–20), and Tahqiq.
 - `results/difftest.txt`.
 
 ## Not done
@@ -510,8 +641,10 @@ vmcache's run (`results/callgrind/cgi_vmcache_get.*`) toggles on `phase_get` in
   It needs a "named" bit in the frame state, set and cleared under the frame's state word when
   the table names or unnames the frame. That is a buffer-manager protocol change, and its
   Veil model would need the same change.
-- **Search.** `Through` dispatch per word read; `slot_fields` decoding only the fields used;
-  hint reads as pairs.
+- **Search.** `Through` dispatch and `slot_fields`: done in
+  [Round 3](#round-3-the-search-and-its-plumbing). What is left of the search's gap to vmcache
+  (840 against 553 per get) is mostly the hint scan, which reads all eight hint words without an
+  early exit, and the binary search over 12-byte slots.
 - **The first leaf of a scan** still goes through the chunked path, and so does a leaf whose hop
   fails (sibling not resident), which happens under memory pressure.
 - **Range64's extra misses** (see [What it costs](#what-it-costs)).
