@@ -1,0 +1,36 @@
+cgi_final_get.out: 7.44 DLmr per op over 1,200,000 ops
+
+By category (first match in the inline chain, innermost first):
+      4.44   59.7%  in-node search (child_of, lower_bound)
+      1.44   19.4%  page-id translation: predict, confirm, hash table, frame checks
+      0.64    8.6%  node header (kind)
+      0.59    8.0%  latch: optimistic version, recheck
+      0.32    4.4%  leaf value copy out (read_entry, sink)
+      0.00    0.0%  (smaller rows)
+
+By innermost varaq function (25 largest):
+       1.7   22.5%  word<512>
+       1.5   20.1%  read_pair<512>
+       1.1   15.1%  varaq/src/node/reader.rs:wide_at
+       1.0   13.2%  varaq/src/latch.rs:load
+       0.9   12.4%  varaq/src/frame.rs:sample
+       0.6    8.6%  read_bytes_unvalidated<512, 1>
+       0.3    4.4%  peek<512>
+       0.2    2.1%  varaq/src/node/reader.rs:key_wide
+       0.1    1.7%  varaq/src/bufmgr/translate.rs:lookup_hashed
+       0.0    0.0%  varaq/src/latch.rs:load_words_held
+       0.0    0.0%  varaq/src/tree.rs:promote_roll
+       0.0    0.0%  varaq/src/tree.rs:promote_into
+       0.0    0.0%  layers.rs:phase_get
+       0.0    0.0%  varaq/src/latch.rs:exclusive
+       0.0    0.0%  layers::phase_get
+       0.0    0.0%  layers.rs:read_one
+       0.0    0.0%  varaq/src/bufmgr/pool.rs:note_move
+       0.0    0.0%  varaq/src/tree.rs:retry
+       0.0    0.0%  varaq/src/bufmgr/pool.rs:forget_logged
+       0.0    0.0%  varaq/src/bufmgr/pool.rs:carry_floor
+       0.0    0.0%  std:Node, 512
+       0.0    0.0%  varaq/src/latch.rs:drop
+       0.0    0.0%  varaq/src/latch.rs:released
+       0.0    0.0%  varaq/src/tree.rs:lookup_noted
+       0.0    0.0%  varaq/src/bufmgr/translate.rs:bucket_of_hash

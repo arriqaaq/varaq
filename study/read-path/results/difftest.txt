@@ -1,0 +1,20 @@
+# difftest (study/read-path/harness/bench/src/bin/difftest.rs) on the final build: <seed> 100000 ops per phase <pool pages>
+$ difftest 1 100000 256
+single: seed=1 ops=100000 pool=256 keys=32207 checks=350708 OK
+concurrent: seed=1 ops/thread=100000 pool=256 keys/thread=[32352, 32267, 32440, 32436] OK
+$ difftest 2 100000 256
+single: seed=2 ops=100000 pool=256 keys=32670 checks=359883 OK
+concurrent: seed=2 ops/thread=100000 pool=256 keys/thread=[32221, 32201, 32134, 32745] OK
+$ difftest 3 100000 256
+single: seed=3 ops=100000 pool=256 keys=32440 checks=352058 OK
+concurrent: seed=3 ops/thread=100000 pool=256 keys/thread=[32230, 32486, 32684, 32428] OK
+$ difftest 4 100000 256
+single: seed=4 ops=100000 pool=256 keys=32168 checks=354666 OK
+concurrent: seed=4 ops/thread=100000 pool=256 keys/thread=[32348, 32154, 32545, 32332] OK
+$ difftest 5 100000 256
+single: seed=5 ops=100000 pool=256 keys=32159 checks=354150 OK
+concurrent: seed=5 ops/thread=100000 pool=256 keys/thread=[32335, 32394, 32426, 32284] OK
+# Pool 256 frames is about the smallest this workload runs in: at pool 64 and 192 the concurrent phase
+# (about 130K keys) outgrows the store's limit (16 pages per frame: 1024, 3072) and ends with
+# insert: StoreFull, on main (difftest built from main) and on this branch alike. So the concurrent
+# phase's tree holds more than 3072 pages, and at 256 frames at most a twelfth of it is resident.

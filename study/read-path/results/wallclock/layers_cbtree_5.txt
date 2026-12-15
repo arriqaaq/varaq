@@ -1,0 +1,8 @@
+# load: 4.27 4.92 6.70; busiest:  0.6 claude; 0.5 kworker/u16:4-kvfree_rcu_reclaim;
+cbtree: load 842601 ops/s (1187 ns/op) | height=4 db=79.0 MiB (82.9 B/key)
+cbtree: get 1 thread     2.16M ops/s   462.5 ns/op (sink=47200000)
+cbtree: get  1 threads   2.17M ops/s   460.8 ns/op
+cbtree: get  4 threads   5.88M ops/s   170.1 ns/op
+cbtree: get 16 threads   8.44M ops/s   118.5 ns/op
+cbtree: full scan 1000000 keys  66.19M keys/s  15.11 ns/key
+cbtree: range64     641K scans/s    1559 ns/scan (avg 64.0 keys)

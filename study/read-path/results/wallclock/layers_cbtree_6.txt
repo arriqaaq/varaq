@@ -1,0 +1,8 @@
+# load: 5.11 5.08 6.71; busiest:  0.6 claude; 0.5 kworker/u16:4-events_unbound;
+cbtree: load 733115 ops/s (1364 ns/op) | height=4 db=79.0 MiB (82.9 B/key)
+cbtree: get 1 thread     1.75M ops/s   572.3 ns/op (sink=47200000)
+cbtree: get  1 threads   1.87M ops/s   535.9 ns/op
+cbtree: get  4 threads   8.18M ops/s   122.3 ns/op
+cbtree: get 16 threads   9.78M ops/s   102.3 ns/op
+cbtree: full scan 1000000 keys  58.83M keys/s  17.00 ns/key
+cbtree: range64     618K scans/s    1619 ns/scan (avg 64.0 keys)

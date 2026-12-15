@@ -1,0 +1,37 @@
+cgi_base_scan.out: 411.8 instructions per op over 1,000,000 ops
+
+By category (first match in the inline chain, innermost first):
+     214.1   52.0%  copy each row into the batch (entry_into, slots_into)
+      93.0   22.6%  batch bookkeeping (value_of, Batch, LineBuf)
+      55.2   13.4%  chunk loop and recheck (copy_chunk, rest_of_leaf)
+      37.1    9.0%  leaf hop and descent (read_leaf_via, read_one_leaf, walk)
+       9.5    2.3%  harness visitor (count, checksum)
+       1.0    0.3%  other: <varaq::tree::Tree>::rest_of_leaf::<&mut layers::phase_full_scan::{clo
+       1.8    0.4%  (smaller rows)
+
+By innermost varaq function (25 largest):
+     140.6   34.1%  peek<512>
+      51.0   12.4%  varaq/src/node/reader.rs:entry_into
+      38.2    9.3%  varaq/src/tree/scan.rs:copy_chunk
+      29.0    7.0%  varaq/src/tree/scan.rs:value_of
+      23.5    5.7%  varaq/src/linebuf.rs:as_slice
+      16.7    4.1%  varaq/src/tree/scan.rs:get
+      14.0    3.4%  varaq/src/latch.rs:copy_bytes
+      12.9    3.1%  varaq/src/linebuf.rs:push
+      10.1    2.5%  varaq/src/tree/scan.rs:read_leaf_via
+       9.5    2.3%  layers.rs:visit_count
+       7.8    1.9%  varaq/src/linebuf.rs:as_mut_slice
+       6.5    1.6%  varaq/src/linebuf.rs:reserve
+       6.0    1.5%  varaq/src/node/reader.rs:checked_slot
+       6.0    1.5%  <varaq::node::reader::NodeRef<512>>::entry_into
+       5.3    1.3%  varaq/src/tree/scan.rs:rest_of_leaf
+       4.3    1.1%  varaq/src/tree/scan.rs:walk
+       4.0    1.0%  checked_slot<512>
+       2.2    0.5%  varaq/src/node/reader.rs:cmp_bytes
+       1.7    0.4%  varaq/src/linebuf.rs:extend_from_slice
+       1.4    0.3%  varaq/src/linebuf.rs:resize
+       1.4    0.3%  <varaq::tree::Tree>::copy_chunk
+       1.2    0.3%  varaq/src/tree.rs:predict
+       1.1    0.3%  <varaq::tree::Tree>::rest_of_leaf::<&mut layers::phase_full_scan::{closure#0}>
+       1.1    0.3%  varaq/src/linebuf.rs:extend_unfilled
+       1.0    0.2%  varaq/src/node/reader.rs:slot_fields

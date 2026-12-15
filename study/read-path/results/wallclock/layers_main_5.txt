@@ -1,0 +1,8 @@
+# load: 4.97 5.04 6.72; busiest:  0.6 claude; 0.5 kworker/u16:4-events_unbound;
+L1 tree: load 815365 ops/s (1226 ns/op) | tree pages=21416 leaves=21145 (83.7 MiB, 47.3 keys/leaf, 87.7 B/key)
+L1 tree: get 1 thread     0.79M ops/s  1266.6 ns/op (sink=47200000)
+L1 tree: get  1 threads   0.75M ops/s  1341.2 ns/op
+L1 tree: get  4 threads   3.54M ops/s   282.7 ns/op
+L1 tree: get 16 threads   3.64M ops/s   274.4 ns/op
+L1 tree: full scan 1000000 keys  11.61M keys/s  86.10 ns/key
+L1 tree: range64     137K scans/s    7319 ns/scan (avg 64.0 keys)

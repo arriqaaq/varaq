@@ -1,0 +1,431 @@
+# Read-path fixes: a prototype, measured
+
+This branch prototypes the fixes that `study/perf-vs-cbtree` section 13 (branch
+`claude/perf-study-vs-cbtree`) traced varaq's slow gets and scans to. That section ran vmcache,
+the LeanStore group's own B-tree with the same design (4 KiB slotted pages read in place under
+optimistic latches), on the same phases. vmcache came within 0.83–1.12× of cbtree, while varaq
+spent 3,857 instructions per get against vmcache's 856, with about the same cache misses. So the
+gap was in varaq's code, not in the design. This branch removes most of that code.
+
+The base is `origin/main` at `12f187d`, whose `crates/varaq` is 0.3.0 (`8fe0a58`). Each fix has a
+`rp_off_*` cfg that switches it back to main's code. So one source builds both ways, and every
+number below is an A/B of the same source:
+
+```bash
+RUSTFLAGS="--cfg rp_off_snapshot" cargo build --release
+```
+
+| switch | fix |
+|---|---|
+| `rp_off_innerfence` | 1. An inner node's fences are checked only when this descent just read the page from storage |
+| `rp_off_leaffence` | 2. A leaf's fences are checked on the same terms |
+| `rp_off_onecheck` | 3. Page-id translation checks the frame once, with the page latch sampled inside that check |
+| `rp_off_search` | 4. A cheaper in-node search: header, key head, hints, tie compare, child pointer, value copy |
+| `rp_off_snapshot` | 5. A scan visits each leaf it reaches by a right link from one validated copy of that leaf |
+
+With every switch on (`final`), against main, in instructions per operation (callgrind):
+
+| phase (per op) | main | this branch | change | vmcache | cbtree |
+|---|---:|---:|---:|---:|---:|
+| get | 3,857.4 | **2,380.7** | **−38.3%** | 856.4 | 724.7 |
+| full scan, per key | 411.8 | **147.8** | **−64.1%** | 78.5 | 53.3 |
+| Range64, per scan | 37,230 | **21,740** | **−41.6%** | | |
+| insert (tree load) | 7,771.1 | **6,410.2** | **−17.5%** | | |
+
+The vmcache and cbtree columns are section 13's numbers, from the same harnesses and phases.
+
+Cache misses per get, full-scan key and insert are unchanged (LL misses 7.44 against 7.33 per
+get; 1.09 against 1.09 per scanned key). Range64 has 14% more LL misses: see
+[What it costs](#what-it-costs).
+
+Wall clock, the median of 7 rounds in rotating order (details in [Wall clock](#wall-clock)):
+
+| phase | main | this branch | branch ÷ main | branch ÷ vmcache | branch ÷ cbtree |
+|---|---:|---:|---:|---:|---:|
+| get, 1 thread (ns) | 1,369.3 | 1,187.3 | 1.16× | 0.51× | 0.48× |
+| get, 16 threads (ns) | 277.6 | 257.6 | 1.07× | 0.51× | 0.43× |
+| full scan (ns/key) | 53.4 | 27.2 | 1.91× | 0.73× | 0.62× |
+| Range64 (ns/scan) | 5,710 | 4,083 | 1.34× | 0.55× | 0.36× |
+
+Ratios are throughput: above 1.00× the branch is faster. Scans keep most of their instruction
+cut as time. Gets keep little of theirs: they are now bound by cache misses, and the misses that
+vmcache does not have are in page-id translation (the hash bucket and the frame), which these
+fixes leave in place. [Not done](#not-done) has the change that would remove them.
+
+Correctness checks (details in [Correctness](#correctness)):
+- three exhaustive unit tests;
+- a differential test against `BTreeMap` that exercises both scan paths;
+- Tahqiq: the final code on the four configs that drive eviction, contention and I/O errors (200
+  of 200 runs valid), and an earlier build on every varaq config (all runs as expected).
+
+## The fixes, and why each one is sound
+
+### 1. Inner fences: checked only when the descent just read the page (`tree.rs:1284`)
+
+Main checks every inner node's fences on every descent (`covers`: two full-key compares per
+level). That check can only fail if the node's key range changed after the descent read its
+parent's child pointer. Every change to a node's key range holds that node's parent's exclusive
+latch:
+- `split_below` upgrades parent and child (`tree/insert.rs:779`, `:785`);
+- the leaf rebalance upgrades parent and child (`:453`, `:459`) and takes its sibling from the
+  same parent (`sibling_under(&parent_node, …)`, `:468`);
+- a root split holds the root (`:685`);
+- merges hold parent and child (`tree/merge.rs:60–61`) and take their siblings from the parent
+  (`:151`, `:219`). `latch_predecessor` (`:97–113`) only sets the predecessor's right link
+  (`set_right`), never its fences;
+- root collapses hold the root latch (`tree.rs:1877`, `:1907`).
+
+The descent samples the child's latch before it rechecks the parent (`still_routed`). So a range
+change after the child pointer was read fails that recheck, and the fence compare is redundant.
+LeanStore, vmcache and PrediCache all descend this way, without per-level fence checks. The
+check stays for a page this descent faulted in (`just_read`), where the page came from storage
+rather than from a parent that was checked.
+
+### 2. Leaf fences, on the same terms (`tree.rs:1266`)
+
+A leaf's range changes only by the same operations (split, rebalance with a same-parent sibling,
+merges), all under its parent's exclusive latch. So the same argument covers the leaf, and its
+check stays only for a leaf that was just read. This is a separate switch because it is a
+separate claim. The scan's right-link hop (`read_leaf_via`) reaches a leaf without its parent,
+so it keeps its own fence check (`covers_from_start`), unchanged.
+
+### 3. One-pass translation (`tree.rs:537`, `predict_latched`; `frame.rs:146`, `names`)
+
+Main resolves each page in two passes:
+- `predict`: sample the predicted frame, look up the table, check the frame;
+- `confirm`, after the page latch is sampled: sample the frame state again, read its page id
+  again, and recheck.
+
+`predict_latched` does it in one pass. It samples the frame, looks up the table, samples the page
+latch, and then rechecks the frame. A recheck that passes proves the frame held `page` from before
+the lookup until after the latch sample, so the latch version is `page`'s and the second pass has
+nothing left to prove. When the table names a frame other than the predicted one, that frame is
+sampled after the lookup, and the table is probed again after the recheck, as main's `predict`
+does. `names` reads the frame's page id without sampling the state a second
+time. It means something only between a readable `sample()` and a `recheck` of it that passes,
+which is how `predict_latched` uses it.
+
+When the page sits in its preferred frame, `maybe_promote`'s rehash is skipped, since there is
+nothing to promote.
+
+The hash-table probe stays. `name_loaded` (`tree.rs:549–575`) can leave a freshly loaded frame
+readable and holding the page while the table names another frame. Only the table says which of
+the two is live, so checking the predicted frame alone would not be enough.
+
+### 4. In-node search (`node/reader.rs`, `tree.rs:1605`, `tree/value.rs:349`)
+
+- `count_and_prefix` (`reader.rs:240`) reads the slot count and prefix length as two header
+  words, replacing two byte-field reads.
+- `wide_at` (`reader.rs:478`) loads a key's next sixteen bytes in one load, where main calls
+  `wide_of`, a variable-length copy. When fewer than sixteen remain, it loads the key's last
+  sixteen and shifts. The key head (`head_of`) is the top four bytes of the same value, because
+  both zero-pad the same bytes. A unit test checks both identities for every split of keys of
+  length 0–39.
+- `hinted_range` (`reader.rs:250`) counts the hints below the head and the hints at or below it,
+  in place of two position scans. `make_hints` samples the heads of sorted slots, so the hints
+  are sorted and the two counts are the two positions. A torn read gives other counts, still in
+  range, and its recheck fails.
+- `cmp_key`'s tail compare (`reader.rs:291`) uses `wide_at` on the needle.
+- `child_at` (`reader.rs:413`) reads an inner node's 8-byte child pointer from the one or two
+  words it spans, where main called a generic `peek` into a buffer. `child_of` takes the slot
+  count from the search (`lower_bound_counted`), where main read it a second time.
+- `copy_entry` (`value.rs:349`) decodes the leaf slot once (`payload_sized`), not twice.
+
+### 5. Scans: one validated copy per hopped leaf (`tree/scan.rs:439`, `visit_snapshot` `:671`)
+
+Main copies a scan's rows into a batch in chunks (8, then 16, 32, …):
+1. copy a chunk's slots;
+2. copy each row (prefix, key, payload) with `entry_into`;
+3. recheck;
+4. visit the rows with no latch held.
+
+A leaf reached by its left neighbour's right link is one the scan is walking through. On such a
+leaf, this branch copies, in one pass, the leaf's slots for the rows to visit and its heap
+(`data_offset` to the page's end, where inserts put every key, payload and fence). The copy is
+rechecked once with the rest of the read. `visit_snapshot` then gives the visitor each key
+(prefix plus suffix) and payload from the copy.
+
+The visitor still runs with no latch held: a visitor may re-enter the tree, as on main. The free
+space between the slots and the heap is not copied. Copying the whole page read about 1 KiB of
+free space per leaf and cost +30% LL misses per scanned key; this way the misses match main.
+
+Two kinds of leaf go through the chunked path, as before (`rows_in_copy`):
+- a leaf with a row whose value is stored out of line, because that row needs `value_of`;
+- a leaf with a row below `data_offset`, which no insert makes but `is_well_formed` does not
+  exclude.
+
+The first leaf of a scan, found by a descent, is also still read in chunks, so a scan that stops
+early copies little. `copy_suffix` copies a 16–32-byte suffix as two overlapping 16-byte moves,
+not through `memcpy`.
+
+### Tried and dropped: shift-combined `peek_words`
+
+The prototype also rewrote `peek_words`' long path: each eight output bytes built from the two
+words they span, with no byte copies for an unaligned head. Measured against all other fixes,
+it saved 16 instructions per get (0.7%), but cost 228 per Range64 scan (+1.0%) and was neutral on
+the full scan, where chunked reads still use it. It is removed. The exhaustive unit test written
+for it now covers main's `peek_words` (`latch.rs:691`).
+
+## Per-fix A/B (callgrind)
+
+Each fix switched off alone (`--cfg rp_off_<fix>`), against all fixes on. A larger number means
+the fix saves that much. Runs: `results/callgrind/cg_*.out`. The `none` build has every switch
+off; it lands within 0.4% of main on every phase, which checks that the switches give back main's
+code.
+
+Instructions per operation:
+
+| switched off | get | full scan /key | Range64 /scan | insert |
+|---|---:|---:|---:|---:|
+| none (all fixes on) | 2,380.7 | 147.8 | 21,739.6 | 6,410.2 |
+| inner fences | 2,827.1 (+18.8%) | 147.8 | 22,186.1 (+2.1%) | 6,810.9 (+6.3%) |
+| leaf fences | 2,590.0 (+8.8%) | 147.8 | 21,948.7 (+1.0%) | 6,626.4 (+3.4%) |
+| one-pass translation | 2,770.7 (+16.4%) | 147.8 | 22,129.6 (+1.8%) | 6,783.9 (+5.8%) |
+| search | 2,766.4 (+16.2%) | 147.8 | 22,071.2 (+1.5%) | 6,732.7 (+5.0%) |
+| scan snapshot | 2,380.7 | 411.9 (+178.7%) | 35,917.3 (+65.2%) | 6,410.2 |
+| all (`none`) | 3,873.5 (+62.7%) | 411.9 (+178.7%) | 37,356.1 (+71.8%) | 7,781.7 (+21.4%) |
+| main | 3,857.4 | 411.8 | 37,230.1 | 7,771.1 |
+
+LL misses per get are 7.44 with all fixes, against 7.33 on main and in the `none` build. No
+single switch brings that back: each build with one fix off has 7.44 or 7.49. The difference is
+0.11 misses per get (1.5%). Inserts gain because a writer descends through the same code.
+
+## Where a get's instructions go now
+
+Self cost by inline chain (`scripts/cg_inline.py`), per get. Main and this branch:
+`results/callgrind/attribution_*.txt`. vmcache: section 13.
+
+| | main | this branch | vmcache |
+|---|---:|---:|---:|
+| in-node search | 1,538.6 | 1,205.9 | 553.4 |
+| page-id translation + latch | 801.4 | 517.4 | 185 |
+| fence checks | 672.1 | 0 | 0 |
+| descent loop, retry and error plumbing | 353.0 | 302.0 | 42 |
+| leaf value copy | 318.2 | 259.2 | 39.9 |
+| hot-frame promotion + parent hint | 126.0 | 48.0 | 0 |
+| node kind, harness | 48.0 | 48.0 | 36 |
+| **total** | **3,857.4** | **2,380.7** | **856.4** |
+
+Search is still about twice vmcache's. Per level, varaq still pays for these, all reached through
+the `Through` enum dispatch:
+- `hinted_range` reading 8 hint words;
+- the tie compare's `key_wide` and `wide_from_words`;
+- `slot_fields` decoding five fields where vmcache reads two.
+
+Translation is the hash table plus frame sample and recheck, against vmcache's
+`base + pid * 4096`. That is PrediCache's design; the rest of the gap is the table probe that
+section 3 keeps.
+
+Per scanned key: 147.8 here against main's 411.8. Of the 147.8:
+- 37.9: key assembly in `visit_snapshot`, mostly `LineBuf`'s `as_slice`, `as_mut_slice`,
+  `resize` and `reserve`;
+- 34.7: the copy (`words_into`) and `rows_in_copy`'s check;
+- 29.4: the visit loop;
+- 29.7: hop and descent;
+- 11.0: the harness visitor.
+
+## Wall clock
+
+Four engines on cbtree's in-memory phases: cbtree's Db, vmcache, varaq main and this branch (raw
+`Tree`). The keys, seeds, op counts and phases are the same as in section 13; there are 7 rounds,
+and each round runs all four back to back in a rotating order (`scripts/rotate.sh`), on this 4-vCPU
+VM. Each run file starts with the load average and the two busiest processes; nothing but the
+harness was busy, and no Tahqiq run overlapped the rotation. Engine cells: median (min–max) ns.
+Ratio cells: the median of the per-round throughput ratios (min–max); above 1.00× the first engine
+is faster. Every engine, every round: get sink 47,200,000, full scan 1,000,000 keys, Range64 64.0
+keys on average. Runs: `results/wallclock/`.
+
+| metric | cbtree Db | vmcache | varaq main | varaq branch |
+|---|---:|---:|---:|---:|
+| load (ns/insert) | 1247.0 (1030.0–1390.0) | 450.0 (396.0–641.0) | 1362.0 (1226.0–1526.0) | 1256.0 (1119.0–1407.0) |
+| get, 1 thread (ns/get) | 572.3 (418.6–684.8) | 623.5 (494.0–960.3) | 1369.3 (1265.5–1518.5) | 1187.3 (1082.0–1333.2) |
+| get, 4 threads (ns/get) | 129.0 (112.9–170.1) | 151.3 (105.6–201.4) | 295.6 (282.7–334.1) | 266.7 (258.0–328.4) |
+| get, 16 threads (ns/get) | 111.8 (102.3–120.2) | 140.2 (119.6–154.9) | 277.6 (260.6–349.0) | 257.6 (240.3–282.5) |
+| full scan (ns/key) | 17.0 (15.1–23.7) | 20.6 (19.0–26.3) | 53.4 (50.1–86.1) | 27.2 (21.1–41.2) |
+| Range64 (ns/scan) | 1559.0 (1431.0–2102.0) | 2468.0 (1743.0–2921.0) | 5710.0 (5370.0–7319.0) | 4083.0 (3544.0–6689.0) |
+
+| metric | branch ÷ main | branch ÷ vmcache | branch ÷ cbtree | main ÷ vmcache | main ÷ cbtree |
+|---|---:|---:|---:|---:|---:|
+| load | 1.02× (0.87–1.36) | 0.36× (0.29–0.51) | 1.01× (0.82–1.24) | 0.34× (0.29–0.47) | 0.95× (0.74–1.01) |
+| get, 1 thread | **1.16×** (1.03–1.39) | 0.51× (0.45–0.80) | 0.48× (0.32–0.63) | 0.45× (0.33–0.66) | 0.40× (0.28–0.46) |
+| get, 4 threads | **1.11×** (0.92–1.23) | 0.59× (0.41–0.76) | 0.49× (0.34–0.59) | 0.51× (0.33–0.68) | 0.42× (0.37–0.60) |
+| get, 16 threads | **1.07×** (1.00–1.42) | 0.51× (0.48–0.60) | 0.43× (0.39–0.49) | 0.51× (0.34–0.59) | 0.40× (0.34–0.43) |
+| full scan | **1.91×** (1.43–3.55) | 0.73× (0.50–1.09) | 0.62× (0.46–0.90) | 0.38× (0.31–0.49) | 0.33× (0.18–0.44) |
+| Range64 | **1.34×** (0.92–1.79) | 0.55× (0.35–0.77) | 0.36× (0.31–0.56) | 0.44× (0.24–0.49) | 0.27× (0.21–0.35) |
+
+**Scans show the instruction cut.** A full scan takes half the time it did (53.4 → 27.2 ns per
+key), and is now within 0.73× of vmcache. Range64 is 1.34× faster.
+
+**Gets show much less of it.** 38% fewer instructions buys 13% less time on one thread, and less
+on more threads. The insert's 17.5% fewer instructions does not show at all (1.02×, inside the
+noise): an insert takes 103 L1d and 51 LL misses in callgrind's simulation, which outweigh its
+instructions.
+
+A get's misses did not change, and the simulation shows where they are. Here are data-read
+misses per get, by the same categories as above (`results/callgrind/misses_*`):
+
+| simulated misses per get | main | branch | vmcache |
+|---|---:|---:|---:|
+| L1d read misses | 18.72 | 18.84 | 13.12 |
+| … in translation: varaq hash bucket + frame; vmcache latch + `toPtr` | 5.33 | 5.33 | 1.49 |
+| … in the rest (search, header, value; varaq also its latch, fences) | 13.38 | 13.51 | 11.63 |
+| LL read misses | 7.33 | 7.44 | 6.01 |
+| … in translation, as above | 1.44 | 1.44 | 0.02 |
+| … in the rest | 5.88 | 5.99 | 5.98 |
+
+vmcache's translation row includes its latch reads, while varaq's latch reads (1.88 L1d, 0.59 LL per
+get) sit in "the rest", so the table understates the translation gap. Without them, varaq's page
+reads miss 11.50 (L1d) and 5.29 (LL) times per get on main and 11.63 and 5.40 on the branch,
+against vmcache's 11.63 and 5.98: a get reads about the same lines of about the same pages. The difference is translation. At each level varaq
+must read a hash bucket and the frame's state before it can touch the page: 3.8 more L1d misses and
+1.4 more LL misses per get than vmcache. Those reads sit on the descent's dependent path, so
+out-of-order execution cannot hide them as it hides arithmetic. Fixes 1–4 removed instructions
+around them but left them in place; the table probe is the one fix 3 keeps. The lever is the frame
+"named" bit under [Not done](#not-done).
+
+These are callgrind's simulated caches (48 KiB L1d, 8 MiB LL), not measured counts. This VM
+exposes no hardware counters (`perf stat` reports cycles, instructions and misses as not
+supported), so IPC and real miss counts could not be checked here.
+
+## What it costs
+
+- **Range64 has +14% L1d and LL misses** (93.15 against 81.72 LL misses per scan). A 64-key scan
+  starting at a random key ends partway through its second leaf, and the snapshot copies that
+  whole leaf's heap. Main copies rows only as it visits them. The wall clock above weighs this
+  against the 41.6% fewer instructions.
+
+  Copying only after a scan has visited one whole leaf would remove this, at the cost of most of
+  Range64's gain. The other option is copying only the heap lines the visited rows touch, which
+  needs a sorted heap.
+- **Fixes 1 and 2 rest on a protocol argument:** every key-range change holds the parent's
+  exclusive latch. The list above is complete for the code on main; a new structure-modifying
+  operation that skips the parent latch would break it. The `just_read` check keeps the guard
+  for pages from storage.
+- **Fix 3 keeps the table probe.** It removes the second pass, not the protocol.
+
+## Correctness
+
+- **Unit tests** (`cargo test -p varaq --release --lib`: 3 passed):
+  - `latch.rs` `words_into_copies_the_words_in_place` checks that the snapshot's copy fills
+    exactly bytes 8·from..8·to with the page's bytes for every word range, and that a range past
+    the page or past the buffer is refused with nothing written;
+  - `latch.rs` `peek_words_matches_the_bytes` checks main's `peek_words`, which the scan's
+    fallback and the value copy use, at every start and length in a page against the plain
+    bytes, and that a read past the end is refused;
+  - `node/reader.rs` `wide_at_is_wide_of_the_rest` checks `wide_at(key, from) ==
+    wide_of(&key[from..])` and `head_of` is its top four bytes, for every split of keys of length
+    0–39.
+- **Differential test** (`harness/bench/src/bin/difftest.rs`, written for this branch): varaq's
+  `Tree` against `std::collections::BTreeMap`.
+  - Keys come from a 4-letter alphabet with shared prefixes and lengths 0–40, so prefix
+    truncation, head ties and short keys are all common.
+  - Values are 0–40 bytes, or 300–500 (some stored out of line).
+  - A single-thread phase compares every get, scan and remove with the model.
+  - A 4-thread phase races each thread's own keys against the others' splits, merges and
+    evictions, and checks every scan's order.
+  - Seeds 1–5, 100K ops per phase, 256-frame pool: all OK (`results/difftest.txt`).
+  - In a counting build of seed 1, the snapshot path ran at least 32,768 times and the chunked
+    fallback at least 16,384 times, so both scan paths are covered.
+- **Tahqiq** (`tahqiq/configs/varaq-*.toml`), against this branch's crate under kills, power
+  loss and I/O errors on Tahqiq's FUSE disk. Every run came out as its config expects
+  (`results/tahqiq/summary.txt`):
+  - the final code, on the four configs that drive eviction, contention and I/O errors through
+    descents and scans (stress-evict, stress-contended, stress-large, io-error-evict): 200 of 200
+    runs valid;
+  - all five fixes plus the dropped `peek_words` rewrite, on every config: 650 of 650 runs valid,
+    and both control configs invalid as they must be (50 of 50, and 33 of 33);
+  - fixes 1 and 3 alone, on the same four configs, 100 runs each: 400 of 400 valid.
+
+  Tahqiq checks correctness only. None of its runs overlapped a reported timing.
+- **Not run:** the Veil models (`verify/`), which model the latch and buffer protocols rather than
+  this code; and a loom-style schedule search.
+
+## Reproduce
+
+Callgrind needs `valgrind`. The wall clock also needs the cbtree and vmcache harnesses from
+`study/perf-vs-cbtree` (`harness/cbtree_layers.c`, `harness/vmcache_layers.cpp`).
+
+```bash
+cd study/read-path
+BIN=/tmp/rp KIND=vg scripts/build_ab.sh final no_innerfence=rp_off_innerfence \
+  no_leaffence=rp_off_leaffence no_onecheck=rp_off_onecheck no_search=rp_off_search \
+  no_snapshot=rp_off_snapshot \
+  none=rp_off_innerfence,rp_off_leaffence,rp_off_onecheck,rp_off_search,rp_off_snapshot
+```
+
+```bash
+OUT=/tmp/rp/cg scripts/cg_ab.sh final=/tmp/rp/layers_final_vg none=/tmp/rp/layers_none_vg  # ... one per build
+```
+
+```bash
+python3 scripts/cg_ab_summary.py /tmp/rp/cg final no_innerfence no_leaffence no_onecheck no_search no_snapshot none
+```
+
+```bash
+for s in 1 2 3 4 5; do /tmp/rp/difftest_final_vg $s 100000 256; done
+```
+
+```bash
+BIN=/tmp/rp KIND=native scripts/build_ab.sh final
+```
+
+```bash
+OUT=/tmp/rp/wall CB=<cbtree_layers> VM=<vmcache_layers> MAIN=<layers built from main> \
+  BRANCH=/tmp/rp/layers_final_native scripts/rotate.sh
+```
+
+```bash
+python3 scripts/rotate_summary.py /tmp/rp/wall
+```
+
+To attribute a get's instructions and simulated misses:
+
+```bash
+valgrind --tool=callgrind --cache-sim=yes --D1=49152,12,64 --LL=8388608,16,64 \
+  --dump-instr=yes --compress-pos=no --collect-atstart=no \
+  --toggle-collect=layers::phase_get --callgrind-out-file=/tmp/rp/cgi_get.out \
+  /tmp/rp/layers_final_vg --mode tree --phases get --ops 200000 --threads 1
+```
+
+```bash
+python3 scripts/cg_inline.py /tmp/rp/cgi_get.out /tmp/rp/layers_final_vg 1200000 get
+```
+
+```bash
+python3 scripts/cg_inline.py /tmp/rp/cgi_get.out /tmp/rp/layers_final_vg 1200000 get --event D1mr
+```
+
+`--event DLmr` gives LL misses. For main's binary, add `--remap <this worktree>/crates=<main's
+checkout>/crates`: its line tables name this worktree's paths, which hold the branch's source.
+vmcache's run (`results/callgrind/cgi_vmcache_get.*`) toggles on `phase_get` in
+`harness/vmcache_layers.cpp`, and takes mode `vmget` in place of `get`.
+
+## Layout
+
+- `harness/bench/`: the layers bench and the differential test, built against this branch's
+  `crates/varaq`. `layers.rs` is section 13's bench, unchanged.
+- `scripts/build_ab.sh`: builds one binary per switch set.
+- `scripts/cg_ab.sh`, `cg_ab_summary.py`: callgrind A/B, with exact phase toggles.
+- `scripts/cg_inline.py`, `cg_inclusive.py`: attribution by inline chain.
+- `scripts/rotate.sh`, `rotate_summary.py`: wall clock, four engines, rotating order.
+- `results/callgrind/`: every A/B run (`cg_*.out`, `.log`) and `summary.txt`; the
+  instruction-level runs (`cgi_*`), with their attribution (`attribution_*`) and the get's
+  simulated misses by category (`misses_*`), vmcache's included.
+- `results/wallclock/`: every round's output, and the summary.
+- `results/tahqiq/`: per-config results.
+- `results/difftest.txt`.
+
+## Not done
+
+- **Translation without the table probe**, which would close most of the 517-against-185
+  instruction gap, and take the hash-bucket read off each level's dependent path (see
+  [Wall clock](#wall-clock)).
+  It needs a "named" bit in the frame state, set and cleared under the frame's state word when
+  the table names or unnames the frame. That is a buffer-manager protocol change, and its
+  Veil model would need the same change.
+- **Search.** `Through` dispatch per word read; `slot_fields` decoding only the fields used;
+  hint reads as pairs.
+- **The first leaf of a scan** still goes through the chunked path, and so does a leaf whose hop
+  fails (sibling not resident), which happens under memory pressure.
+- **Range64's extra misses** (see [What it costs](#what-it-costs)).
+- **The `Db` layer:** this branch measures the raw `Tree`, whose read path the `Db` uses.

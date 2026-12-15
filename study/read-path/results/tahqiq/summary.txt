@@ -1,0 +1,39 @@
+Tahqiq (github.com/arriqaaq/tahqiq, configs/varaq-*.toml) on this branch's crates/varaq, built into
+Tahqiq's target directory as integrations/tahqiq and .github/workflows/tahqiq-nightly.yml do.
+Each run: kills, power loss and/or I/O errors on Tahqiq's FUSE disk, then its checkers. A config's
+runs must come out as it expects: valid, or invalid for the two control configs.
+
+The final code (this branch's commit), 50 runs per config. These are the configs that exercise
+the changed paths hardest: eviction during descents and scans, contention, large values, and
+I/O errors while pages are evicted and read back:
+  varaq-stress-evict              50 runs   50 as expected     20988 ops invoked  validity ['valid']  expected ['valid']
+  varaq-stress-contended          50 runs   50 as expected     28435 ops invoked  validity ['valid']  expected ['valid']
+  varaq-stress-large              50 runs   50 as expected     22594 ops invoked  validity ['valid']  expected ['valid']
+  varaq-io-error-evict            50 runs   50 as expected    103285 ops invoked  validity ['valid']  expected ['valid']
+  total: 200 runs, 200 as expected
+
+Earlier build: all five fixes plus a peek_words rewrite that was later dropped (the final code
+keeps main's peek_words), 50 runs per config. Every varaq config:
+  varaq-acks-power                50 runs   50 as expected    10188 ops invoked  validity ['valid']  expected ['valid']
+  varaq-bank-power                50 runs   50 as expected    21563 ops invoked  validity ['valid']  expected ['valid']
+  varaq-eventual-kill             50 runs   50 as expected    26942 ops invoked  validity ['valid']  expected ['valid']
+  varaq-eventual-power            50 runs   50 as expected    27649 ops invoked  validity ['valid']  expected ['valid']
+  varaq-io-error                  50 runs   50 as expected    96643 ops invoked  validity ['valid']  expected ['valid']
+  varaq-io-error-evict            50 runs   50 as expected   189450 ops invoked  validity ['valid']  expected ['valid']
+  varaq-list-append-junk-power    50 runs   50 as expected    33701 ops invoked  validity ['valid']  expected ['valid']
+  varaq-list-append-power         50 runs   50 as expected    28553 ops invoked  validity ['valid']  expected ['valid']
+  varaq-maintain-power            50 runs   50 as expected   154119 ops invoked  validity ['valid']  expected ['valid']
+  varaq-stress-contended          50 runs   50 as expected    27216 ops invoked  validity ['valid']  expected ['valid']
+  varaq-stress-evict              50 runs   50 as expected    19364 ops invoked  validity ['valid']  expected ['valid']
+  varaq-stress-large              50 runs   50 as expected    21058 ops invoked  validity ['valid']  expected ['valid']
+  varaq-control-unpersisted       50 runs   50 as expected     14443 ops invoked  validity ['invalid']  expected ['invalid']
+  varaq-control-unsynced          33 runs   33 as expected  (invalid, as expected; the sweep stopped this
+                                  config at 33 runs when its kept invalid runs filled the disk)
+  total: 683 runs, 683 as expected
+
+Fixes 1 and 3 only (inner fences, one-pass translation), 100 runs per config:
+  varaq-stress-evict             100 runs  100 as expected    44873 ops invoked  validity ['valid']  expected ['valid']
+  varaq-stress-contended         100 runs  100 as expected    53309 ops invoked  validity ['valid']  expected ['valid']
+  varaq-stress-large             100 runs  100 as expected    45215 ops invoked  validity ['valid']  expected ['valid']
+  varaq-io-error-evict           100 runs  100 as expected   239067 ops invoked  validity ['valid']  expected ['valid']
+  total: 400 runs, 400 as expected

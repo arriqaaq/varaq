@@ -1,0 +1,16 @@
+cgi_vmcache_get.out: 13.12 D1mr per op over 1,200,000 ops
+
+By category (first match in the inline chain, innermost first):
+      9.36   71.3%  in-node search (lowerBound, searchHint, lookupInner)
+      1.97   15.0%  descent loop (findLeafO)
+      1.49   11.4%  optimistic latch + page addressing (GuardO, toPtr)
+      0.30    2.3%  leaf value copy out
+      0.00    0.0%  (smaller rows)
+
+By innermost varaq function (25 largest):
+       4.6   34.7%  vmcache_layers.cpp:phase_get
+       4.5   34.0%  vmcache.cpp:BTree::findLeafO(std::span<unsigned char, 18446744073709551615ul>)
+       4.1   31.3%  vmcache.cpp:BTreeNode::lowerBound(std::span<unsigned char, 18446744073709551615ul>, bool&)
+       0.0    0.0%  vmcache.cpp:GuardO<BTreeNode>::init()
+       0.0    0.0%  vmcache.cpp:GuardO<BTreeNode>::checkVersionAndRestart()
+       0.0    0.0%  vmcache.cpp:GuardO<MetaDataPage>::checkVersionAndRestart()

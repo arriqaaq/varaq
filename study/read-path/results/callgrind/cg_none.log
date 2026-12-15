@@ -1,0 +1,32 @@
+==31906== Callgrind, a call-graph generating cache profiler
+==31906== Copyright (C) 2002-2017, and GNU GPL'd, by Josef Weidendorfer et al.
+==31906== Using Valgrind-3.22.0 and LibVEX; rerun with -h for copyright info
+==31906== Command: /tmp/claude-0/s/479831670595/scratchpad/rp/bin/layers_none_vg --mode tree --phases get,scan,range --ops 200000 --threads 1
+==31906== 
+--31906-- warning: L3 cache found, using its data for the LL simulation.
+--31906-- warning: specified LL cache: line_size 64  assoc 16  total_size 528,482,304
+--31906-- warning: simulated LL cache: line_size 64  assoc 32  total_size 536,870,912
+==31906== For interactive control, run 'callgrind_control -h'.
+L1 tree: load 2473 ops/s (404342 ns/op) | tree pages=21416 leaves=21145 (83.7 MiB, 47.3 keys/leaf, 87.7 B/key)
+L1 tree: get 1 thread     0.02M ops/s 60513.8 ns/op (sink=23600000)
+L1 tree: full scan 1000000 keys   0.22M keys/s 4477.15 ns/key
+L1 tree: range64       2K scans/s  469589 ns/scan (avg 64.0 keys)
+==31906== 
+==31906== Events    : Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw
+==31906== Collected : 14709566196 3328651169 2345027122 8050 111851013 19871912 5314 63459425 1447598
+==31906== 
+==31906== I   refs:      14,709,566,196
+==31906== I1  misses:             8,050
+==31906== LLi misses:             5,314
+==31906== I1  miss rate:           0.00%
+==31906== LLi miss rate:           0.00%
+==31906== 
+==31906== D   refs:       5,673,678,291  (3,328,651,169 rd + 2,345,027,122 wr)
+==31906== D1  misses:       131,722,925  (  111,851,013 rd +    19,871,912 wr)
+==31906== LLd misses:        64,907,023  (   63,459,425 rd +     1,447,598 wr)
+==31906== D1  miss rate:            2.3% (          3.4%   +           0.8%  )
+==31906== LLd miss rate:            1.1% (          1.9%   +           0.1%  )
+==31906== 
+==31906== LL refs:          131,730,975  (  111,859,063 rd +    19,871,912 wr)
+==31906== LL misses:         64,912,337  (   63,464,739 rd +     1,447,598 wr)
+==31906== LL miss rate:             0.3% (          0.4%   +           0.1%  )

@@ -1,0 +1,58 @@
+
+get (phase_get, per op)
+                            base            none           final
+  instructions           3857.41  3873.46  +0.4%  2380.67 -38.3%
+  data reads              817.65   833.63  +2.0%   517.21 -36.7%
+  L1d misses               18.72    18.73  +0.0%    18.84  +0.6%
+  LL misses                 7.33     7.33  -0.0%     7.44  +1.5%
+
+full scan, per key (phase_full_scan, per op)
+                            base            none           final
+  instructions            411.80   411.91  +0.0%   147.79 -64.1%
+  data reads              101.57   101.69  +0.1%    48.31 -52.4%
+  L1d misses                1.10     1.10  -0.1%     1.10  +0.3%
+  LL misses                 1.09     1.09  -0.0%     1.09  +0.0%
+
+Range64, per scan (phase_range64, per op)
+                            base            none           final
+  instructions          37230.07 37356.05  +0.3% 21739.56 -41.6%
+  data reads             9342.83  9377.47  +0.4%  5954.06 -36.3%
+  L1d misses              102.33   102.37  +0.0%   117.10 +14.4%
+  LL misses                81.72    81.72  -0.0%    93.15 +14.0%
+
+insert (phase_load_tree, per op)
+                            base            none           final
+  instructions           7771.10  7781.69  +0.1%  6410.17 -17.5%
+  data reads             1743.44  1757.73  +0.8%  1461.80 -16.2%
+  L1d misses              103.01   103.03  +0.0%   103.02  +0.0%
+  LL misses                50.95    50.94  -0.0%    50.94  -0.0%
+
+Each fix switched off alone, against all fixes on (final):
+
+get (phase_get, per op)
+                           final   no_innerfence    no_leaffence     no_onecheck       no_search     no_snapshot
+  instructions           2380.67  2827.09 +18.8%  2590.04  +8.8%  2770.66 +16.4%  2766.35 +16.2%  2380.67  +0.0%
+  data reads              517.21   593.72 +14.8%   547.49  +5.9%   617.21 +19.3%   602.86 +16.6%   517.21  +0.0%
+  L1d misses               18.84    18.84  -0.0%    18.84  +0.0%    18.85  +0.0%    18.91  +0.3%    18.85  +0.0%
+  LL misses                 7.44     7.44  +0.0%     7.44  +0.0%     7.44  +0.0%     7.49  +0.8%     7.44  +0.0%
+
+full scan, per key (phase_full_scan, per op)
+                           final   no_innerfence    no_leaffence     no_onecheck       no_search     no_snapshot
+  instructions            147.79   147.79  +0.0%   147.79  +0.0%   147.79  +0.0%   147.79  +0.0%   411.91 +178.7%
+  data reads               48.31    48.31  +0.0%    48.31  +0.0%    48.31  +0.0%    48.31  +0.0%   101.69 +110.5%
+  L1d misses                1.10     1.10  -0.0%     1.10  +0.0%     1.10  +0.0%     1.10  -0.0%     1.10  -0.3%
+  LL misses                 1.09     1.09  -0.0%     1.09  -0.0%     1.09  +0.0%     1.09  -0.0%     1.09  -0.0%
+
+Range64, per scan (phase_range64, per op)
+                           final   no_innerfence    no_leaffence     no_onecheck       no_search     no_snapshot
+  instructions          21739.56 22186.11  +2.1% 21948.74  +1.0% 22129.56  +1.8% 22071.22  +1.5% 35917.34 +65.2%
+  data reads             5954.06  6030.59  +1.3%  5984.31  +0.5%  6054.06  +1.7%  6033.68  +1.3%  9067.08 +52.3%
+  L1d misses              117.10   117.10  +0.0%   117.09  -0.0%   117.09  -0.0%   117.08  -0.0%   102.49 -12.5%
+  LL misses                93.15    93.15  -0.0%    93.15  -0.0%    93.15  -0.0%    93.15  -0.0%    81.72 -12.3%
+
+insert (phase_load_tree, per op)
+                           final   no_innerfence    no_leaffence     no_onecheck       no_search     no_snapshot
+  instructions           6410.17  6810.92  +6.3%  6626.38  +3.4%  6783.93  +5.8%  6732.73  +5.0%  6410.17  +0.0%
+  data reads             1461.80  1532.64  +4.8%  1493.47  +2.2%  1556.07  +6.4%  1539.11  +5.3%  1461.80  +0.0%
+  L1d misses              103.02   102.98  -0.0%   103.01  -0.0%   103.04  +0.0%   104.49  +1.4%   103.07  +0.0%
+  LL misses                50.94    50.95  +0.0%    50.94  -0.0%    50.94  -0.0%    50.94  -0.0%    50.94  -0.0%

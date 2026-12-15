@@ -1,0 +1,15 @@
+[package]
+name = "read-path-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+varaq = { path = "../../../../crates/varaq" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+# Not a member of the repository workspace.
+[workspace]

@@ -1,0 +1,8 @@
+# load: 4.42 4.93 6.63; busiest:  0.6 claude; 0.5 kworker/u16:4-kvfree_rcu_reclaim;
+L1 tree: load 737284 ops/s (1356 ns/op) | tree pages=21416 leaves=21145 (83.7 MiB, 47.3 keys/leaf, 87.7 B/key)
+L1 tree: get 1 thread     0.69M ops/s  1452.7 ns/op (sink=47200000)
+L1 tree: get  1 threads   0.72M ops/s  1396.7 ns/op
+L1 tree: get  4 threads   3.38M ops/s   295.6 ns/op
+L1 tree: get 16 threads   3.51M ops/s   284.6 ns/op
+L1 tree: full scan 1000000 keys  16.52M keys/s  60.55 ns/key
+L1 tree: range64     163K scans/s    6130 ns/scan (avg 64.0 keys)
