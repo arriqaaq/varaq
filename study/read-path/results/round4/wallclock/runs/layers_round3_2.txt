@@ -1,0 +1,8 @@
+# load: 1.00 1.25 3.22; busiest:  0.4 claude; 0.0 process_api;
+L1 tree: load 1208162 ops/s (828 ns/op) | tree pages=21416 leaves=21145 (83.7 MiB, 47.3 keys/leaf, 87.7 B/key)
+L1 tree: get 1 thread     1.55M ops/s   646.7 ns/op (sink=47200000)
+L1 tree: get  1 threads   0.94M ops/s  1061.4 ns/op
+L1 tree: get  4 threads   4.07M ops/s   245.9 ns/op
+L1 tree: get 16 threads   5.09M ops/s   196.6 ns/op
+L1 tree: full scan 1000000 keys  52.53M keys/s  19.04 ns/key
+L1 tree: range64     352K scans/s    2845 ns/scan (avg 64.0 keys)

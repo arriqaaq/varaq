@@ -1,0 +1,7 @@
+single-thread gets, 15 rounds in rotating order
+  round4       796.9 ns/get (550.0–984.5)
+  round3       849.5 ns/get (636.8–1094.9)
+  main         893.2 ns/get (738.8–1246.3)
+  round4 ÷ round3: 1.035× (0.753–1.729), round4 faster in 10 of 15 rounds
+  round4 ÷ main: 1.144× (0.831–1.936), round4 faster in 10 of 15 rounds
+  round3 ÷ main: 1.086× (0.700–1.705), round3 faster in 10 of 15 rounds

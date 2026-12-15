@@ -1,0 +1,8 @@
+# load: 3.14 1.69 3.24; busiest:  0.4 claude; 0.0 process_api;
+cbtree: load 1061982 ops/s (942 ns/op) | height=4 db=79.0 MiB (82.9 B/key)
+cbtree: get 1 thread     2.68M ops/s   373.6 ns/op (sink=47200000)
+cbtree: get  1 threads   2.69M ops/s   371.3 ns/op
+cbtree: get  4 threads  11.42M ops/s    87.6 ns/op
+cbtree: get 16 threads  11.92M ops/s    83.9 ns/op
+cbtree: full scan 1000000 keys  65.66M keys/s  15.23 ns/key
+cbtree: range64     720K scans/s    1390 ns/scan (avg 64.0 keys)

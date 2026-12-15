@@ -65,7 +65,10 @@ created or faulted in, as PrediCache does, so a get no longer probes the transla
 the leaf. With a one-multiply placement hash and a binary search over the hints, a get drops to
 1,563 instructions (−9.6% on round 3, −59.5% on main), with 16% fewer simulated L1d misses and
 21% fewer LL misses, now at vmcache's level. [How low a get can go](#how-low-a-get-can-go) sets
-what is left against vmcache, and which of it the design or safe Rust needs.
+what is left against vmcache, and which of it the design or safe Rust needs. In wall clock
+([Wall clock after round 4](#wall-clock-after-round-4)), round 4 against main: gets 1.16× faster
+on one thread and 1.34× on sixteen, full scans 2.48×, Range64 1.63×. Against round 3 alone, the
+change is inside this VM's noise.
 
 Correctness checks (details in [Correctness](#correctness-round-1)):
 - three exhaustive unit tests;
@@ -693,6 +696,57 @@ that carries a guard, a frame and a version per level. Each further cut there wo
 percent at most, and how much a rewrite removes in all has not been measured. Below that, the search's bounds checks
 need unchecked reads, and the cooling check and the parent hint are varaq's design.
 
+## Wall clock after round 4
+
+Five engines on the same phases and harnesses as [Wall clock](#wall-clock): cbtree's Db,
+vmcache, varaq main (built from `12f187d`'s own source), round 4, and round 3's code (round 4
+built with its three switches off). There were 7 rounds, each running all five back to back in
+an order that rotates (`scripts/rotate.sh` with `PREV`). vmcache was rebuilt from `1157828`
+with section 13's flags. No callgrind or Tahqiq run overlapped. Every engine gave the same get
+sink, scan count and Range64 average in every round. Engine cells: median (min–max) ns. Ratio
+cells: the median of the per-round throughput ratios (min–max); above 1.00× the first engine is
+faster. Runs: `results/round4/wallclock/runs/`.
+
+| metric | cbtree Db | vmcache | varaq main | varaq round 4 | varaq round 3 |
+|---|---:|---:|---:|---:|---:|
+| load (ns/insert) | 943.0 (880.0–1125.0) | 342.0 (323.0–405.0) | 1170.0 (1029.0–1398.0) | 1074.0 (832.0–1158.0) | 1040.0 (828.0–1269.0) |
+| get, 1 thread (ns/get) | 373.6 (337.0–628.0) | 442.5 (398.7–537.3) | 1117.1 (902.0–1406.4) | 1006.3 (765.9–1107.7) | 849.1 (646.7–962.6) |
+| get, 4 threads (ns/get) | 129.2 (87.6–134.1) | 132.0 (88.1–152.8) | 285.7 (244.1–326.4) | 233.6 (194.3–250.5) | 245.9 (173.3–271.6) |
+| get, 16 threads (ns/get) | 91.5 (75.9–101.6) | 104.4 (84.7–121.6) | 250.2 (211.4–271.2) | 185.7 (172.0–195.0) | 196.6 (150.7–218.5) |
+| full scan (ns/key) | 15.5 (12.8–19.7) | 16.9 (12.1–21.0) | 53.2 (36.3–57.4) | 22.5 (20.0–24.8) | 20.7 (19.0–24.3) |
+| Range64 (ns/scan) | 1324.0 (1151.0–1475.0) | 1928.0 (1327.0–2280.0) | 5478.0 (5132.0–5768.0) | 3329.0 (3114.0–3670.0) | 3366.0 (2793.0–3997.0) |
+
+| metric | varaq round 4 ÷ varaq round 3 | varaq round 4 ÷ varaq main | varaq round 4 ÷ vmcache | varaq round 4 ÷ cbtree Db | varaq main ÷ vmcache | varaq main ÷ cbtree Db |
+|---|---:|---:|---:|---:|---:|---:|
+| load (ns/insert) | 0.94× (0.79–1.31) | 1.19× (1.01–1.36) | 0.36× (0.28–0.40) | 0.88× (0.81–1.09) | 0.29× (0.28–0.33) | 0.81× (0.63–0.94) |
+| get, 1 thread (ns/get) | 0.88× (0.75–1.26) | 1.16× (0.91–1.52) | 0.46× (0.36–0.61) | 0.39× (0.34–0.60) | 0.40× (0.31–0.49) | 0.37× (0.26–0.45) |
+| get, 4 threads (ns/get) | 1.07× (0.69–1.26) | 1.30× (1.04–1.42) | 0.57× (0.38–0.69) | 0.54× (0.35–0.61) | 0.48× (0.29–0.54) | 0.42× (0.27–0.53) |
+| get, 16 threads (ns/get) | 1.08× (0.87–1.12) | 1.34× (1.08–1.56) | 0.56× (0.45–0.69) | 0.49× (0.41–0.58) | 0.45× (0.34–0.53) | 0.37× (0.31–0.44) |
+| full scan (ns/key) | 0.96× (0.77–1.15) | 2.48× (1.49–2.78) | 0.77× (0.50–1.05) | 0.69× (0.52–0.96) | 0.33× (0.24–0.39) | 0.30× (0.25–0.39) |
+| Range64 (ns/scan) | 1.00× (0.78–1.19) | 1.63× (1.41–1.85) | 0.53× (0.38–0.73) | 0.39× (0.32–0.46) | 0.34× (0.23–0.40) | 0.23× (0.20–0.28) |
+
+**Against main**, round 4 is 1.16× faster on one thread, 1.30× on four and 1.34× on sixteen.
+Full scans are 2.48× faster and Range64 1.63×. Round 1's run, on another day, measured 1.16×,
+1.11×, 1.07×, 1.91× and 1.34× (compare ratios across days, not nanoseconds).
+
+**Against round 3**, the effect of round 4 alone is inside this VM's noise:
+- Gets on four and sixteen threads are 1.07× and 1.08× faster.
+- The rotation's single-thread get phase gives 0.88× (0.75–1.26). Yet the one-thread run of the
+  `mt` phase, in the same files a second later, has round 4 faster in all seven rounds (median
+  817 against 1,046 ns).
+- A finer A/B of single-thread gets alone (`scripts/get_ab.sh`, 15 rounds, 2M gets per run,
+  `results/round4/wallclock/gets/`) gives round 4 1.035× faster than round 3 (0.75–1.73), faster
+  in 10 of 15 rounds, and 1.14× faster than main.
+
+Single-thread runs on this 4-vCPU VM vary by ±25% from round to round, so a change of 10% or less
+in a get does not resolve in wall clock here. For round 4 alone, callgrind's counts are the
+evidence: 9.6% fewer instructions and 21% fewer LL misses per get.
+
+**Against vmcache**, gets are 0.46× on one thread and 0.57× and 0.56× on four and sixteen (main:
+0.40×, 0.48×, 0.45×). Full scans are 0.77× and Range64 0.53×. A get's simulated misses are now
+level with vmcache's, and the time gap, about 2×, is close to the instruction gap (1,563 against
+856). In round 1 gets were bound by misses; now further instruction cuts should show in time.
+
 ## Correctness (round 1)
 
 - **Unit tests** (`cargo test -p varaq --release --lib`: 3 passed):
@@ -765,6 +819,33 @@ Round 4's builds:
 BIN=/tmp/rp KIND=vg scripts/build_ab.sh t4 \
   prev4=rp_off_hintsearch,rp_off_fasthash,rp_off_placehome \
   no_hintsearch=rp_off_hintsearch no_fasthash=rp_off_fasthash no_placehome=rp_off_placehome
+```
+
+Round 4's wall clock adds round 3's code as a fifth engine, and a single-thread get A/B. vmcache
+is `harness/vmcache_layers.cpp` from branch `claude/perf-study-vs-cbtree`, built with its
+`results/vmcache/README.md` line; main is the layers bench built against `12f187d`'s own
+`crates/varaq`:
+
+```bash
+BIN=/tmp/rp KIND=native scripts/build_ab.sh t4 prev4=rp_off_hintsearch,rp_off_fasthash,rp_off_placehome
+```
+
+```bash
+OUT=/tmp/rp/wall CB=<cbtree_layers> VM=<vmcache_layers> MAIN=<layers built from main> \
+  BRANCH=/tmp/rp/layers_t4_native PREV=/tmp/rp/layers_prev4_native scripts/rotate.sh
+```
+
+```bash
+python3 scripts/rotate_summary.py /tmp/rp/wall "varaq round 4" "varaq round 3"
+```
+
+```bash
+OUT=/tmp/rp/gets scripts/get_ab.sh round3=/tmp/rp/layers_prev4_native \
+  round4=/tmp/rp/layers_t4_native main=<layers built from main>
+```
+
+```bash
+python3 scripts/get_ab_summary.py /tmp/rp/gets round4 round3 main
 ```
 
 Round 4's run under eviction takes the get phase with `--pool 16384`, and its totals come from
@@ -849,6 +930,9 @@ vmcache's run (`results/callgrind/cgi_vmcache_get.*`) toggles on `phase_get` in
   measurements of the leaf promotion it dropped (`dropped/`).
 - `scripts/placement_sim.py`: pages shut out of their preferred frame, `mix` against `spread`.
 - `scripts/cg_totals.py`: per-op totals of callgrind runs that cover one phase.
+- `results/round4/wallclock/`: the five-engine rotation (`runs/`, `summary.txt`) and the
+  single-thread get A/B (`gets/`, `gets_summary.txt`).
+- `scripts/get_ab.sh`, `get_ab_summary.py`: single-thread get A/B in rotating order.
 - `results/difftest.txt`.
 
 ## Not done

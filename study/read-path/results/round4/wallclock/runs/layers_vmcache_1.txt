@@ -1,0 +1,9 @@
+# load: 1.00 1.27 3.26; busiest:  0.4 claude; 0.0 process_api;
+vmcache blk:/tmp/opencode/vmcache_bm virtgb:4 physgb:2 exmap:0
+vmcache: load 2467356 ops/s (405 ns/op) | pages=21841 (85.3 MiB, 89.5 B/key)
+vmcache: get 1 thread     1.86M ops/s   537.3 ns/op (sink=47200000)
+vmcache: get  1 threads   1.53M ops/s   653.5 ns/op
+vmcache: get  4 threads   6.55M ops/s   152.8 ns/op
+vmcache: get 16 threads   8.23M ops/s   121.6 ns/op
+vmcache: full scan 1000000 keys  47.75M keys/s  20.94 ns/key
+vmcache: range64     439K scans/s    2280 ns/scan (avg 64.0 keys)

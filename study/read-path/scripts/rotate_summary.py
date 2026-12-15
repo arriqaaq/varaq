@@ -3,13 +3,20 @@
 on cbtree's in-memory phases. Each round ran all four back to back (order rotating), so each
 round gives one ratio per pair. Ratio cells are throughput ratios (above 1.00x: the first engine
 is faster), the median of the per-round ratios with their range.
-Usage: python3 scripts/rotate_summary.py <dir>
+With a fifth engine (rotate.sh's PREV, files layers_round3_*), its column and the branch's ratio to
+it come first among the ratios. Labels for the branch and that engine can be given.
+Usage: python3 scripts/rotate_summary.py <dir> [branch label] [round3 label]
 """
 import os, re, statistics, sys
 from glob import glob
 
 D = sys.argv[1]
-ENGINES = [("cbtree", "cbtree Db"), ("vmcache", "vmcache"), ("main", "varaq main"), ("branch", "varaq branch")]
+BRANCH = sys.argv[2] if len(sys.argv) > 2 else "varaq branch"
+PREV = sys.argv[3] if len(sys.argv) > 3 else "varaq round 3"
+ENGINES = [("cbtree", "cbtree Db"), ("vmcache", "vmcache"), ("main", "varaq main"), ("branch", BRANCH)]
+HAS_PREV = bool(glob(os.path.join(D, "layers_round3_*.txt")))
+if HAS_PREV:
+    ENGINES.append(("round3", PREV))
 METRICS = [
     ("load (ns/insert)", r"^[^:]+: load \d+ ops/s \(([\d.]+) ns/op\)"),
     ("get, 1 thread (ns/get)", r"^[^:]+: get 1 thread\s+[\d.]+M ops/s\s+([\d.]+) ns/op"),
@@ -21,6 +28,8 @@ METRICS = [
 CHECKS = [("get sink", r"get 1 thread.*sink=(\d+)"), ("full scan keys", r"full scan (\d+) keys"),
           ("range avg keys", r"range64.*avg ([\d.]+) keys")]
 PAIRS = [("branch", "main"), ("branch", "vmcache"), ("branch", "cbtree"), ("main", "vmcache"), ("main", "cbtree")]
+if HAS_PREV:
+    PAIRS.insert(0, ("branch", "round3"))
 
 
 def per_round(e, rx):

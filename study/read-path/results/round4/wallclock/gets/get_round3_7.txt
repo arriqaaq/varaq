@@ -1,0 +1,3 @@
+# load: 1.08 1.46 2.89
+L1 tree: load 987207 ops/s (1013 ns/op) | tree pages=21416 leaves=21145 (83.7 MiB, 47.3 keys/leaf, 87.7 B/key)
+L1 tree: get 1 thread     1.13M ops/s   887.9 ns/op (sink=236000000)

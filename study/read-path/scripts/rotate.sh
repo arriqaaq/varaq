@@ -3,8 +3,9 @@
 # in-memory phases (study/perf-vs-cbtree: harness/cbtree_layers.c, harness/vmcache_layers.cpp;
 # here harness/bench layers.rs). Same keys, seeds, op counts and phases. The order rotates each
 # round, so each round gives one ratio per pair, taken back to back.
+# PREV, if given, adds a fifth engine, "round3": the branch built with a round's switches off.
 #   OUT=<dir> CB=<cbtree_layers> VM=<vmcache_layers> MAIN=<layers, main> BRANCH=<layers, branch>
-#   [ROUNDS=7] scripts/rotate.sh
+#   [PREV=<layers, branch with switches off>] [ROUNDS=7] scripts/rotate.sh
 set -u
 : "${OUT:?}" "${CB:?}" "${VM:?}" "${MAIN:?}" "${BRANCH:?}"
 R=${ROUNDS:-7}
@@ -16,12 +17,14 @@ run() { case $1 in
            BLOCK=/tmp/opencode/vmcache_bm VIRTGB=4 PHYSGB=2 "$VM" load,get,mt,scan,range 400000;;
   main) "$MAIN" --mode tree --phases get,mt,scan,range --ops 400000 --threads 1,4,16;;
   branch) "$BRANCH" --mode tree --phases get,mt,scan,range --ops 400000 --threads 1,4,16;;
+  round3) "$PREV" --mode tree --phases get,mt,scan,range --ops 400000 --threads 1,4,16;;
 esac; }
+engines=(cbtree vmcache main branch); [ -n "${PREV:-}" ] && engines+=(round3)
+n=${#engines[@]}
 for r in $(seq 1 "$R"); do
-  case $((r % 4)) in
-    1) order="cbtree vmcache main branch";; 2) order="branch cbtree vmcache main";;
-    3) order="main branch cbtree vmcache";; 0) order="vmcache main branch cbtree";;
-  esac
+  # Round r runs the engines rotated right by r - 1: with four, cbtree vmcache main branch,
+  # then branch cbtree vmcache main, and so on.
+  order=""; for i in $(seq 0 $((n - 1))); do order="$order ${engines[$(( (i - (r - 1) % n + n) % n ))]}"; done
   for e in $order; do { load; run "$e"; } > "$OUT/layers_${e}_$r.txt" 2>&1; echo "layers $e $r"; done
 done
 rm -rf /tmp/opencode/varaq_layers /tmp/opencode/cbtree_layers.db* /tmp/opencode/vmcache_bm
