@@ -1,0 +1,91 @@
+# difftest at a 64-frame pool, seeds 1-5, round 4 (t4). The single-threaded phase passes every seed. The four-thread phase stops
+# with StoreFull: the harness gives the tree a store of 16 pages per frame (1,024 pages), too few for four threads' keys.
+$ difftest 1 100000 64
+single: seed=1 ops=100000 pool=64 keys=32207 checks=350708 OK
+
+thread '<unnamed>' (6268) panicked at src/bin/difftest.rs:104:46:
+insert: StoreFull { limit: 1024 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread '<unnamed>' (6265) panicked at src/bin/difftest.rs:104:46:
+insert: StoreFull { limit: 1024 }
+
+thread 'main' (6259) panicked at src/bin/difftest.rs:135:62:
+thread panicked: Any { .. }
+$ difftest 2 100000 64
+single: seed=2 ops=100000 pool=64 keys=32670 checks=359883 OK
+
+thread '<unnamed>' (6272) panicked at src/bin/difftest.rs:104:46:
+insert: StoreFull { limit: 1024 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'main' (6271) panicked at src/bin/difftest.rs:135:62:
+thread panicked: Any { .. }
+$ difftest 3 100000 64
+single: seed=3 ops=100000 pool=64 keys=32440 checks=352058 OK
+
+thread '<unnamed>' (6278) panicked at src/bin/difftest.rs:104:46:
+insert: StoreFull { limit: 1024 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread '<unnamed>' (6280) panicked at src/bin/difftest.rs:104:46:
+insert: StoreFull { limit: 1024 }
+
+thread '<unnamed>' (6279) panicked at src/bin/difftest.rs:104:46:
+insert: StoreFull { limit: 1024 }
+
+thread '<unnamed>' (6277) panicked at src/bin/difftest.rs:104:46:
+insert: StoreFull { limit: 1024 }
+
+thread 'main' (6276) panicked at src/bin/difftest.rs:135:62:
+thread panicked: Any { .. }
+$ difftest 4 100000 64
+single: seed=4 ops=100000 pool=64 keys=32168 checks=354666 OK
+
+thread '<unnamed>' (6284) panicked at src/bin/difftest.rs:104:46:
+insert: StoreFull { limit: 1024 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread '<unnamed>' (6283) panicked at src/bin/difftest.rs:104:46:
+insert: StoreFull { limit: 1024 }
+
+thread '<unnamed>' (6285) panicked at src/bin/difftest.rs:104:46:
+insert: StoreFull { limit: 1024 }
+
+thread '<unnamed>' (6282) panicked at src/bin/difftest.rs:104:46:
+insert: StoreFull { limit: 1024 }
+
+thread 'main' (6281) panicked at src/bin/difftest.rs:135:62:
+thread panicked: Any { .. }
+$ difftest 5 100000 64
+single: seed=5 ops=100000 pool=64 keys=32159 checks=354150 OK
+
+thread '<unnamed>' (6288) panicked at src/bin/difftest.rs:104:46:
+insert: StoreFull { limit: 1024 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread '<unnamed>' (6290) panicked at src/bin/difftest.rs:104:46:
+insert: StoreFull { limit: 1024 }
+
+thread '<unnamed>' (6287) panicked at src/bin/difftest.rs:104:46:
+insert: StoreFull { limit: 1024 }
+
+thread 'main' (6286) panicked at src/bin/difftest.rs:135:62:
+thread panicked: Any { .. }
+
+# The same on round 3's code (prev4), seed 1:
+$ difftest 1 100000 64
+single: seed=1 ops=100000 pool=64 keys=32207 checks=350708 OK
+
+thread '<unnamed>' (28073) panicked at src/bin/difftest.rs:104:46:
+insert: StoreFull { limit: 1024 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread '<unnamed>' (28070) panicked at src/bin/difftest.rs:104:46:
+insert: StoreFull { limit: 1024 }
+
+thread '<unnamed>' (28072) panicked at src/bin/difftest.rs:104:46:
+insert: StoreFull { limit: 1024 }
+
+thread 'main' (28069) panicked at src/bin/difftest.rs:135:62:
+thread panicked: Any { .. }

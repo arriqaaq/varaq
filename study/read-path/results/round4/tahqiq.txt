@@ -1,0 +1,15 @@
+Tahqiq (configs/varaq-*.toml) on the round-4 build (driver built from this commit's crates/varaq), 50 runs per config:
+  varaq-stress-evict              50 runs   50 as expected     21338 ops invoked  validity ['valid']  expected ['valid']
+  varaq-stress-contended          50 runs   50 as expected     25531 ops invoked  validity ['valid']  expected ['valid']
+  varaq-stress-large              50 runs   50 as expected     21583 ops invoked  validity ['valid']  expected ['valid']
+  varaq-io-error-evict            50 runs   50 as expected    111621 ops invoked  validity ['valid']  expected ['valid']
+  total: 200 runs, 200 as expected
+
+The same configs on an earlier round-4 build that also promoted leaves (dropped; see dropped/leafpromote.txt):
+  varaq-stress-evict              50 runs   50 as expected     21840 ops invoked  validity ['valid']  expected ['valid']
+  varaq-stress-contended          50 runs   50 as expected     24302 ops invoked  validity ['valid']  expected ['valid']
+  varaq-stress-large              50 runs   50 as expected     22271 ops invoked  validity ['valid']  expected ['valid']
+  varaq-io-error-evict            50 runs   50 as expected    191030 ops invoked  validity ['valid']  expected ['valid']
+  total: 200 runs, 200 as expected
+
+Ops per run vary by seed: stress-evict's median was 419 on the final build and 416.5 on the earlier one (383 in round 3).

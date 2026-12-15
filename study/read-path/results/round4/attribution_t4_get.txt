@@ -1,0 +1,39 @@
+cgi_t4_get.out: 1563.34 instructions per op over 1,200,000 ops
+
+By category (first match in the inline chain, innermost first):
+     794.6   50.8%  in-node search (child_of, lower_bound)
+     309.1   19.8%  descent loop, retry and error plumbing
+     193.6   12.4%  leaf value copy out (read_entry, sink)
+     133.0    8.5%  page-id translation: predict, confirm, hash table, frame checks
+      59.0    3.8%  latch: optimistic version, recheck
+      36.0    2.3%  harness loop (key pick, sink)
+      30.0    1.9%  parent hint (note_parent)
+       8.0    0.5%  node header (kind)
+       0.0    0.0%  (smaller rows)
+
+By innermost varaq function (25 largest):
+     281.3   18.0%  varaq/src/node/reader.rs:lower_bound_counted
+     132.3    8.5%  varaq/src/node/reader.rs:hinted_range
+     129.0    8.3%  varaq/src/tree.rs:descend_trailed
+      86.1    5.5%  varaq/src/tree.rs:descend
+      76.5    4.9%  varaq/src/node/reader.rs:peek
+      60.4    3.9%  varaq/src/latch.rs:word_or_zero
+      56.6    3.6%  varaq/src/node/reader.rs:wide_at
+      38.9    2.5%  varaq/src/node/reader.rs:wide_from_words
+      35.0    2.2%  varaq/src/tree.rs:predict_latched
+      32.1    2.1%  varaq/src/node/reader.rs:slot_fields
+      32.0    2.0%  lower_bound_counted<512>
+      31.3    2.0%  varaq/src/node/reader.rs:checked_slot
+      31.2    2.0%  varaq/src/latch.rs:pair_at
+      30.0    1.9%  varaq/src/frame.rs:record
+      28.0    1.8%  varaq/src/tree.rs:read_entry
+      27.0    1.7%  varaq/src/node/reader.rs:key_wide
+      26.0    1.7%  varaq/src/latch.rs:unchanged_since
+      21.1    1.3%  varaq/src/node/reader.rs:cmp_wide
+      21.0    1.3%  varaq/src/tree.rs:lookup_into
+      20.0    1.3%  varaq/src/bufmgr/pool.rs:get
+      18.0    1.2%  varaq/src/frame.rs:version
+      16.0    1.0%  varaq/src/tree.rs:named_for
+      16.0    1.0%  varaq/src/node/reader.rs:new
+      16.0    1.0%  varaq/src/tree.rs:child_of
+      15.0    1.0%  varaq/src/latch.rs:load

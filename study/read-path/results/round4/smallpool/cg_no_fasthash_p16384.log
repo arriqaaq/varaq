@@ -1,0 +1,33 @@
+==8863== Callgrind, a call-graph generating cache profiler
+==8863== Copyright (C) 2002-2017, and GNU GPL'd, by Josef Weidendorfer et al.
+==8863== Using Valgrind-3.22.0 and LibVEX; rerun with -h for copyright info
+==8863== Command: /tmp/claude-0/s/479831670595/scratchpad/rp/r4bin2/layers_no_fasthash_vg --mode tree --phases get --ops 200000 --threads 1 --pool 16384
+==8863== 
+--8863-- warning: L3 cache found, using its data for the LL simulation.
+--8863-- warning: specified LL cache: line_size 64  assoc 16  total_size 528,482,304
+--8863-- warning: simulated LL cache: line_size 64  assoc 32  total_size 536,870,912
+==8863== For interactive control, run 'callgrind_control -h'.
+==8863== brk segment overflow in thread #1: can't grow to 0x485a000
+==8863== (see section Limitations in user manual)
+==8863== NOTE: further instances of this message will not be shown
+L1 tree: load 4427 ops/s (225899 ns/op) | tree pages=16286 leaves=1 (63.6 MiB, 1000000.0 keys/leaf, 66.7 B/key)
+L1 tree: get 1 thread     0.01M ops/s 72760.7 ns/op (sink=23600000)
+==8863== 
+==8863== Events    : Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw
+==8863== Collected : 4421362595 1059048724 575361129 3848 45473385 21731269 2541 29301649 18153859
+==8863== 
+==8863== I   refs:      4,421,362,595
+==8863== I1  misses:            3,848
+==8863== LLi misses:            2,541
+==8863== I1  miss rate:          0.00%
+==8863== LLi miss rate:          0.00%
+==8863== 
+==8863== D   refs:      1,634,409,853  (1,059,048,724 rd + 575,361,129 wr)
+==8863== D1  misses:       67,204,654  (   45,473,385 rd +  21,731,269 wr)
+==8863== LLd misses:       47,455,508  (   29,301,649 rd +  18,153,859 wr)
+==8863== D1  miss rate:           4.1% (          4.3%   +         3.8%  )
+==8863== LLd miss rate:           2.9% (          2.8%   +         3.2%  )
+==8863== 
+==8863== LL refs:          67,208,502  (   45,477,233 rd +  21,731,269 wr)
+==8863== LL misses:        47,458,049  (   29,304,190 rd +  18,153,859 wr)
+==8863== LL miss rate:            0.8% (          0.5%   +         3.2%  )

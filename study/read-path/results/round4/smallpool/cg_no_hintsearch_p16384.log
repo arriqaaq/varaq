@@ -1,0 +1,33 @@
+==8864== Callgrind, a call-graph generating cache profiler
+==8864== Copyright (C) 2002-2017, and GNU GPL'd, by Josef Weidendorfer et al.
+==8864== Using Valgrind-3.22.0 and LibVEX; rerun with -h for copyright info
+==8864== Command: /tmp/claude-0/s/479831670595/scratchpad/rp/r4bin2/layers_no_hintsearch_vg --mode tree --phases get --ops 200000 --threads 1 --pool 16384
+==8864== 
+--8864-- warning: L3 cache found, using its data for the LL simulation.
+--8864-- warning: specified LL cache: line_size 64  assoc 16  total_size 528,482,304
+--8864-- warning: simulated LL cache: line_size 64  assoc 32  total_size 536,870,912
+==8864== For interactive control, run 'callgrind_control -h'.
+==8864== brk segment overflow in thread #1: can't grow to 0x4859000
+==8864== (see section Limitations in user manual)
+==8864== NOTE: further instances of this message will not be shown
+L1 tree: load 4471 ops/s (223649 ns/op) | tree pages=16343 leaves=4 (63.8 MiB, 250000.0 keys/leaf, 66.9 B/key)
+L1 tree: get 1 thread     0.01M ops/s 72652.1 ns/op (sink=23600000)
+==8864== 
+==8864== Events    : Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw
+==8864== Collected : 4419146298 1078017372 578460308 5362 45439650 21738060 3560 29368913 18160049
+==8864== 
+==8864== I   refs:      4,419,146,298
+==8864== I1  misses:            5,362
+==8864== LLi misses:            3,560
+==8864== I1  miss rate:          0.00%
+==8864== LLi miss rate:          0.00%
+==8864== 
+==8864== D   refs:      1,656,477,680  (1,078,017,372 rd + 578,460,308 wr)
+==8864== D1  misses:       67,177,710  (   45,439,650 rd +  21,738,060 wr)
+==8864== LLd misses:       47,528,962  (   29,368,913 rd +  18,160,049 wr)
+==8864== D1  miss rate:           4.1% (          4.2%   +         3.8%  )
+==8864== LLd miss rate:           2.9% (          2.7%   +         3.1%  )
+==8864== 
+==8864== LL refs:          67,183,072  (   45,445,012 rd +  21,738,060 wr)
+==8864== LL misses:        47,532,522  (   29,372,473 rd +  18,160,049 wr)
+==8864== LL miss rate:            0.8% (          0.5%   +         3.1%  )

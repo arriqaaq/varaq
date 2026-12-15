@@ -1,0 +1,37 @@
+# Leaf promotion (a leaf outside its preferred frame rolls for a promotion on the descent, 1 in 32),
+# on top of round 4, against round 4 without it (t4). Dropped: it costs instructions and misses.
+
+## pool 65,536 (the tree fits): every phase
+  
+  get (phase_get, per op)
+                                t4     leafpromote
+    instructions           1563.34  1566.35  +0.2%
+    data reads              298.02   303.02  +1.7%
+    L1d misses               13.01    13.01  -0.0%
+    LL misses                 5.16     5.16  +0.0%
+  
+  full scan, per key (phase_full_scan, per op)
+                                t4     leafpromote
+    instructions            141.20   141.20  +0.0%
+    data reads               47.18    47.18  +0.0%
+    L1d misses                1.05     1.05  +0.0%
+    LL misses                 1.04     1.04  +0.0%
+  
+  Range64, per scan (phase_range64, per op)
+                                t4     leafpromote
+    instructions          20423.21 20426.21  +0.0%
+    data reads             5542.70  5547.70  +0.1%
+    L1d misses              108.23   108.23  -0.0%
+    LL misses                88.26    88.26  +0.0%
+  
+  insert (phase_load_tree, per op)
+                                t4     leafpromote
+    instructions           5708.24  5710.83  +0.0%
+    data reads             1229.16  1235.87  +0.5%
+    L1d misses               98.59    98.46  -0.1%
+    LL misses                48.86    48.86  -0.0%
+
+## pool 16,384 (the tree does not fit): get phase, per get
+                   instructions data reads L1d misses LL misses
+                t4      3648.00     880.84      37.88     24.47
+       leafpromote      3862.33     946.69      41.24     27.04

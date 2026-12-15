@@ -1,0 +1,33 @@
+==8860== Callgrind, a call-graph generating cache profiler
+==8860== Copyright (C) 2002-2017, and GNU GPL'd, by Josef Weidendorfer et al.
+==8860== Using Valgrind-3.22.0 and LibVEX; rerun with -h for copyright info
+==8860== Command: /tmp/claude-0/s/479831670595/scratchpad/rp/r4bin2/layers_prev4_vg --mode tree --phases get --ops 200000 --threads 1 --pool 16384
+==8860== 
+--8860-- warning: L3 cache found, using its data for the LL simulation.
+--8860-- warning: specified LL cache: line_size 64  assoc 16  total_size 528,482,304
+--8860-- warning: simulated LL cache: line_size 64  assoc 32  total_size 536,870,912
+==8860== For interactive control, run 'callgrind_control -h'.
+==8860== brk segment overflow in thread #1: can't grow to 0x4859000
+==8860== (see section Limitations in user manual)
+==8860== NOTE: further instances of this message will not be shown
+L1 tree: load 4329 ops/s (231026 ns/op) | tree pages=16341 leaves=1 (63.8 MiB, 1000000.0 keys/leaf, 66.9 B/key)
+L1 tree: get 1 thread     0.02M ops/s 63156.9 ns/op (sink=23600000)
+==8860== 
+==8860== Events    : Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw
+==8860== Collected : 4479348498 1073546403 580900902 6147 45499433 21787013 4281 29354785 18191122
+==8860== 
+==8860== I   refs:      4,479,348,498
+==8860== I1  misses:            6,147
+==8860== LLi misses:            4,281
+==8860== I1  miss rate:          0.00%
+==8860== LLi miss rate:          0.00%
+==8860== 
+==8860== D   refs:      1,654,447,305  (1,073,546,403 rd + 580,900,902 wr)
+==8860== D1  misses:       67,286,446  (   45,499,433 rd +  21,787,013 wr)
+==8860== LLd misses:       47,545,907  (   29,354,785 rd +  18,191,122 wr)
+==8860== D1  miss rate:           4.1% (          4.2%   +         3.8%  )
+==8860== LLd miss rate:           2.9% (          2.7%   +         3.1%  )
+==8860== 
+==8860== LL refs:          67,292,593  (   45,505,580 rd +  21,787,013 wr)
+==8860== LL misses:        47,550,188  (   29,359,066 rd +  18,191,122 wr)
+==8860== LL miss rate:            0.8% (          0.5%   +         3.1%  )

@@ -1,0 +1,31 @@
+# Each round-4 switch turned off alone, against t4 (all on): instructions per op (callgrind, layers bench)
+
+## no_hintsearch
+get (phase_get, per op)
+  instructions           1563.34  1596.39  +2.1%
+full scan, per key (phase_full_scan, per op)
+  instructions            141.20   141.20  +0.0%
+Range64, per scan (phase_range64, per op)
+  instructions          20423.21 20449.85  +0.1%
+insert (phase_load_tree, per op)
+  instructions           5708.24  5754.70  +0.8%
+
+## no_fasthash
+get (phase_get, per op)
+  instructions           1563.34  1608.79  +2.9%
+full scan, per key (phase_full_scan, per op)
+  instructions            141.20   141.76  +0.4%
+Range64, per scan (phase_range64, per op)
+  instructions          20423.21 20503.93  +0.4%
+insert (phase_load_tree, per op)
+  instructions           5708.24  5749.35  +0.7%
+
+## no_placehome
+get (phase_get, per op)
+  instructions           1563.34  1649.73  +5.5%
+full scan, per key (phase_full_scan, per op)
+  instructions            141.20   143.12  +1.4%
+Range64, per scan (phase_range64, per op)
+  instructions          20423.21 20636.81  +1.0%
+insert (phase_load_tree, per op)
+  instructions           5708.24  5799.31  +1.6%

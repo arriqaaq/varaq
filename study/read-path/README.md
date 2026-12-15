@@ -60,6 +60,13 @@ drops to 2,170 instructions, with 17% fewer simulated L1d misses and 11% fewer L
 1,726 instructions (−20.6% on round 2, −55.3% on main), inserts lose 5.0% and Range64 2.9%.
 Misses don't move.
 
+[Round 4](#round-4-pages-in-their-preferred-frame) puts a page in its preferred frame when it is
+created or faulted in, as PrediCache does, so a get no longer probes the translation table at
+the leaf. With a one-multiply placement hash and a binary search over the hints, a get drops to
+1,563 instructions (−9.6% on round 3, −59.5% on main), with 16% fewer simulated L1d misses and
+21% fewer LL misses, now at vmcache's level. [How low a get can go](#how-low-a-get-can-go) sets
+what is left against vmcache, and which of it the design or safe Rust needs.
+
 Correctness checks (details in [Correctness](#correctness-round-1)):
 - three exhaustive unit tests;
 - a differential test against `BTreeMap` that exercises both scan paths;
@@ -503,6 +510,185 @@ Correctness of round 3:
   10 changes what eviction and merges read: 200 of 200 valid (`results/round3/tahqiq.txt`);
 - `cargo fmt` and `cargo clippy --workspace --all-targets` clean.
 
+## Round 4: pages in their preferred frame
+
+After round 3 a get spent 1,726 instructions. Its attribution still showed a translation-table
+probe on almost every get: `lookup_noted` ran about once per get, for about 42 instructions and
+a bucket read that misses. The probe was at the leaf. varaq gives a new or faulted page whatever
+frame the free list hands out, and promotes a page into its preferred frame only when it is an
+inner node, on 1 in 32 visits. A leaf stays where the free list put it, so the prediction misses
+on every read of it. PrediCache places a page in its intended frame when it allocates or faults
+the page in (`buffer_manager.hpp:264`, `:290`), and uses the free list only when that frame is
+taken. Round 4 does the same, makes the preferred frame cheaper to compute and better spread,
+and binary-searches the hints. Three switches:
+
+| switch | change |
+|---|---|
+| `rp_off_hintsearch` | 14. The hints are binary-searched |
+| `rp_off_fasthash` | 15. The preferred frame comes from one multiply (Fibonacci hashing); the table's buckets keep `mix` |
+| `rp_off_placehome` | 16. A page is created or faulted into its preferred frame when that frame is free |
+
+**14. Hint binary search (`node/reader.rs` `hinted_range`).** The hints are sorted, because
+`make_hints` samples the heads of sorted slots. Round 3 counted, over all 16, the hints below
+the needle's head and the hints at or below it. Round 4 finds the first count with a branch-free
+binary search (four halvings and a compare), then the second with a short scan over the hints
+equal to the head. As before, a torn read gives other counts inside 0..=16, and the caller's
+recheck fails. `search_tests::lower_bound_agrees_with_a_sorted_list` now builds 24 groups of
+keys with different heads (groups of 1, 2, 3 or 40 keys, a third of them sharing one head),
+so the hints differ and some fall on ties. Each of three mutations fails it: `<=` for `<` in the
+halving, no scan over equal hints, and round 3's compare past the head starting at byte five.
+The old test, whose keys nearly all shared one head, passed the first of these.
+
+**15. One-multiply placement hash (`bufmgr/translate.rs` `spread`).** The preferred frame is the
+high bits of a 64-bit hash, scaled to the pool (`preferred_frame_of`). The hash was `mix`,
+murmur's fmix64: two multiplies and three shift-xors. `spread` multiplies the page id by
+2^64/φ. Page ids are handed out in runs, and k·φ mod 1 spreads a run evenly (the three-gap
+theorem), so fewer pages share a preferred frame (`scripts/placement_sim.py`):
+
+| frames | pages | pages shut out of their preferred frame, `mix` | `spread` |
+|---:|---:|---:|---:|
+| 65,536 | 21,416 (this bench) | 14.7% | 0% |
+| 65,536 | 65,536 | 36.9% | 10.8% |
+| 1,000 | 900 | 34.2% | 8.7% |
+| 4,096 | 21,416 | 81.0% | 80.9% |
+
+The table's buckets stay on `mix`. The pages the table holds are the ones that share a preferred
+frame, and under `spread` they would also share a bucket. The bucket hash is now computed only
+when the table is probed (`lookup_noted`). The promotion and displacement rolls stay on `mix`
+too. `spread_tests::a_run_of_pages_spreads_over_the_frames` checks that every preferred frame is
+in range, and that when there are as many consecutive pages as frames, no frame is preferred by
+more than three of them (the three-gap bound); `mix` puts up to eight on one. PrediCache's own
+hash is murmur-like (`hashPID`, `buffer_manager.hpp:53`). Its design needs a frame predicted from
+the page id, not a particular hash.
+
+**16. Placement on load (`bufmgr/pool.rs` `acquire`).** `acquire` first claims the page's
+preferred frame if that frame is free, with the same `begin_load` transition the free list uses,
+and otherwise pops the free list as before. The claimed frame's entry stays in its free list
+until a pop finds the frame taken and drops it. varaq's free list already tolerates such
+entries: `pop_and_claim` skips a frame whose `begin_load` fails, and `push_compacting` drops
+them when the list fills. It has to, because a promotion already claims the preferred frame
+directly (`promote_into`, `Pool::claim`). PrediCache's free list works the same way
+(`getFreePageHTCache`). Two consequences:
+- A frame can now be claimed between eviction freeing it and eviction removing the old page from
+  the table. For that moment the old entry names a frame that is loading or holds another page.
+  A reader checks `names(page)` and the frame's version, so it goes to the table or retries.
+  `clear_named` checks which page the frame holds before it clears the mark. Eviction's
+  `release` fails on a frame that is no longer free, and leaves it alone. A promotion already
+  opens this window; placement opens it more often, which is why Tahqiq ran again (below).
+- A free list's count includes such entries, so the page provider's `free_frames_in` can
+  overstate free frames and evict later. An `acquire` that finds only stale entries pops all of
+  them, and `make_room` then evicts. Under eviction (below), gets cost no more than without
+  placement.
+
+Callgrind (`results/round4/summary.txt`). `prev4` has the three switches off. It is 3
+instructions per get over round 3's `t3`, because `lookup_noted` now computes the bucket hash
+itself.
+
+| per op | prev4 | round 4 | change |
+|---|---:|---:|---:|
+| get | 1,729.1 | **1,563.3** | **−9.6%** |
+| full scan, per key | 143.4 | 141.2 | −1.5% |
+| Range64, per scan | 20,724.4 | 20,423.2 | −1.5% |
+| insert (tree load) | 5,894.4 | 5,708.2 | −3.2% |
+
+This time misses move too. Per get, simulated L1d misses go from 15.57 to 13.01 (−16.4%) and LL
+misses from 6.57 to 5.16 (−21.4%): the table's bucket is no longer read. Range64 has 5.0% fewer
+L1d and 5.2% fewer LL misses, the full scan 4.5% and 4.1%, the insert 1.9% and 4.1%.
+
+Each switch turned off alone, against all on (`results/round4/ablation.txt`):
+
+| off alone | get | full scan | Range64 | insert |
+|---|---:|---:|---:|---:|
+| `rp_off_hintsearch` | +33.1 | 0 | +26.6 | +46.5 |
+| `rp_off_fasthash` | +45.5 | +0.6 | +80.7 | +41.1 |
+| `rp_off_placehome` | +86.4 | +1.9 | +213.6 | +91.1 |
+
+Without placement a get takes 2.51 more L1d misses and 1.48 more LL misses; under `mix` it takes
+0.44 and 0.17 more, from the 14.7% of pages that `mix` shuts out of their frame.
+
+**Under eviction** (`results/round4/smallpool/`). The same get phase with a 16,384-frame pool,
+for the 21,416-page tree, so gets fault pages in and evict others. Per get:
+
+| | instructions | L1d misses | LL misses |
+|---|---:|---:|---:|
+| `prev4` | 3,732.8 | 37.92 | 24.46 |
+| round 4 | 3,648.0 | 37.88 | 24.47 |
+| round 4, placement off | 3,649.8 | 37.89 | 24.51 |
+
+Round 4 takes 2.3% fewer instructions and the same misses. Placement makes no difference here,
+because in a full pool a faulted page's preferred frame is almost always taken.
+
+Where a get's instructions go now (`results/round4/attribution_t4_get.txt`):
+
+| per get | round 3 | round 4 | vmcache |
+|---|---:|---:|---:|
+| in-node search | 839.9 | 794.6 | 553.4 |
+| descent loop, retry and error plumbing | 343.4 | 309.1 | 42 |
+| page-id translation + latch | 276.0 | 192.0 | 185 |
+| leaf value copy | 192.8 | 193.6 | 39.9 |
+| parent hint | 30.0 | 30.0 | 0 |
+| node kind, harness | 44.0 | 44.0 | 36 |
+| **total** | **1,726.1** | **1,563.3** | **856.4** |
+
+And its simulated data-read misses (`results/round4/misses_t4_get_*.txt`), in the categories of
+round 1's table:
+
+| per get | round 3 | round 4 | vmcache |
+|---|---:|---:|---:|
+| L1d read misses | 15.56 | 13.01 | 13.12 |
+| … in translation | 4.16 | 1.82 | 1.49 |
+| LL read misses | 6.57 | 5.16 | 6.01 |
+| … in translation | 1.30 | 0.40 | 0.02 |
+
+From main's 3,857.4 instructions, gets are now down 59.5%. Translation and the latch now cost
+about what vmcache's do, and a get's simulated misses are at vmcache's level or below it.
+
+Tried in round 4 and dropped:
+- **Leaf promotion** (`results/round4/dropped/leafpromote.txt`). A leaf found outside its
+  preferred frame rolled for a promotion, as inner nodes do, and as PrediCache does for every
+  page (`guards.hpp:96`, `:147`). With the tree in memory it adds nothing on top of placement
+  (+3.0 instructions per get, misses equal). With the 16,384-frame pool it costs 214.3 more
+  instructions (+5.9%) and 2.57 more LL misses per get. A promotion copies the leaf under two
+  exclusive latches, and may first move the frame's resident out. Under eviction the leaf is
+  often evicted again before the move pays back. varaq's main promotes inner nodes only, and
+  this supports that choice. Of two forms tried, rolling after the get's read was validated
+  (through a flag on `Leaf`) cost +9.9 per get in memory; the measured form rolls in the descent,
+  as for inner nodes.
+- `maybe_promote` out of line and `#[cold]`: +6.6 per get.
+
+Correctness of round 4:
+- unit tests: the strengthened search test (three mutations each fail it) and the new spread
+  test. All lib tests pass with every switch on (8) and with all of them off (7: the latch-line
+  layout test needs its switch on);
+- the differential test, seeds 1–20 at a 256-frame pool, all OK (`results/round4/difftest.txt`).
+  At a 64-frame pool the single-threaded phase passes for seeds 1–5. The four-thread phase stops
+  with `StoreFull`, because the harness sizes its store at 16 pages per frame (1,024 pages), too
+  few for four threads' keys. Round 3's code stops the same way (`results/round4/difftest_p64.txt`);
+- Tahqiq on stress-evict, stress-contended, stress-large and io-error-evict, 50 runs each,
+  because placement changes which frame a page is loaded into and opens a race with eviction
+  more often. The final build: 200 of 200 valid (`results/round4/tahqiq.txt`). The build with leaf
+  promotion: 200 of 200 valid;
+- `cargo fmt` and `cargo clippy --workspace --all-targets` clean.
+
+## How low a get can go
+
+Four rounds took a get from main's 3,857 instructions to 1,563 (−59.5%). vmcache, with the same
+node design, takes 856. Here is what is left, by category, and what closing each gap would take:
+
+| per get | round 4 | vmcache | gap | what the gap is |
+|---|---:|---:|---:|---|
+| page-id translation + latch | 192 | 185 | +7 | At the floor of PrediCache's design: a hash, one frame-word check and a version sample per level. vmcache pays for translation in the TLB instead, which callgrind does not count. |
+| in-node search | 795 | 553 | +241 | Same node layout and hints. Safe Rust's cost per read: every word is an atomic load with a bounds check (`word_or_zero`, `pair_at`, `checked_slot`: 123 of the 795), and a 4-byte head comes out of an 8-byte word by shift. Unchecked reads need `unsafe`, which the crate denies outside `latch.rs` and `pool.rs`; SIMD over the heads needs `core::arch`, also `unsafe`. |
+| leaf value copy | 194 | 40 | +154 | The 32-byte copy itself is 77 (`peek`: atomic word loads joined by funnel shifts). vmcache calls `memcpy`, which Rust cannot use on a page another thread may be writing. Most of the other 117 are the value sink's layers, which are implementation. |
+| descent loop, retry and error plumbing | 309 | 42 | +267 | Part design: the cooling-stage check (`warm_if_cooling`, 16; LeanStore has a cooling stage, vmcache does not), the named-frame check (16), the root's latch. The rest is implementation: `descend` returns `Result<Leaf, Stop>` through memory (72), plus the retry loop, the trail and the per-level `still_routed` check. |
+| parent hint | 30 | 0 | +30 | varaq's own: eviction finds a page's parent through it. vmcache and PrediCache keep no parent hint. |
+| node kind, harness | 44 | 36 | +8 | |
+
+So, keeping safe Rust and varaq's features, what can still go is in the plumbing and the value
+sink: about 390 of their instructions are neither the 32-byte copy nor the cooling and named
+checks. How much of that a rewrite removes has not been measured. Below that, the search's bounds checks
+need unchecked reads, and the cooling check and the parent hint are varaq's design.
+
 ## Correctness (round 1)
 
 - **Unit tests** (`cargo test -p varaq --release --lib`: 3 passed):
@@ -569,6 +755,27 @@ BIN=/tmp/rp KIND=vg scripts/build_ab.sh t3 \
   no_slotonce=rp_off_slotonce no_lbinline=rp_off_lbinline no_headskip=rp_off_headskip
 ```
 
+Round 4's builds:
+
+```bash
+BIN=/tmp/rp KIND=vg scripts/build_ab.sh t4 \
+  prev4=rp_off_hintsearch,rp_off_fasthash,rp_off_placehome \
+  no_hintsearch=rp_off_hintsearch no_fasthash=rp_off_fasthash no_placehome=rp_off_placehome
+```
+
+Round 4's run under eviction takes the get phase with `--pool 16384`, and its totals come from
+`scripts/cg_totals.py`:
+
+```bash
+valgrind --tool=callgrind --cache-sim=yes --D1=49152,12,64 --LL=8388608,16,64 \
+  --collect-atstart=no --toggle-collect=layers::phase_get --callgrind-out-file=/tmp/rp/cg_t4_p16384.out \
+  /tmp/rp/layers_t4_vg --mode tree --phases get --ops 200000 --threads 1 --pool 16384
+```
+
+```bash
+python3 scripts/cg_totals.py 1200000 t4=/tmp/rp/cg_t4_p16384.out prev4=/tmp/rp/cg_prev4_p16384.out
+```
+
 ```bash
 OUT=/tmp/rp/cg scripts/cg_ab.sh final=/tmp/rp/layers_final_vg none=/tmp/rp/layers_none_vg  # ... one per build
 ```
@@ -633,6 +840,11 @@ vmcache's run (`results/callgrind/cgi_vmcache_get.*`) toggles on `phase_get` in
   difftest (seeds 1–20) and its coverage counts, and Tahqiq.
 - `results/round3/`: round 3's A/B runs, summary and one-switch-off table (`ablation.txt`), the
   get's attribution and misses, the difftest (seeds 1–20), and Tahqiq.
+- `results/round4/`: round 4's A/B runs, summary and one-switch-off table, the run under eviction
+  (`smallpool/`), the get's attribution and misses, the difftest (seeds 1–20), Tahqiq, and the
+  measurements of the leaf promotion it dropped (`dropped/`).
+- `scripts/placement_sim.py`: pages shut out of their preferred frame, `mix` against `spread`.
+- `scripts/cg_totals.py`: per-op totals of callgrind runs that cover one phase.
 - `results/difftest.txt`.
 
 ## Not done
@@ -642,9 +854,12 @@ vmcache's run (`results/callgrind/cgi_vmcache_get.*`) toggles on `phase_get` in
   the table names or unnames the frame. That is a buffer-manager protocol change, and its
   Veil model would need the same change.
 - **Search.** `Through` dispatch and `slot_fields`: done in
-  [Round 3](#round-3-the-search-and-its-plumbing). What is left of the search's gap to vmcache
-  (840 against 553 per get) is mostly the hint scan, which reads all eight hint words without an
-  early exit, and the binary search over 12-byte slots.
+  [Round 3](#round-3-the-search-and-its-plumbing); the hint scan, in
+  [Round 4](#round-4-pages-in-their-preferred-frame). What is left of the search's gap to vmcache
+  (795 against 553 per get) is mostly safe Rust's per-read bounds checks, which only unchecked
+  reads would remove (see [How low a get can go](#how-low-a-get-can-go)).
+- **Plumbing and the value sink**: about 390 instructions per get, not yet rewritten (see
+  [How low a get can go](#how-low-a-get-can-go)).
 - **The first leaf of a scan** still goes through the chunked path, and so does a leaf whose hop
   fails (sibling not resident), which happens under memory pressure.
 - **Range64's extra misses** (see [What it costs](#what-it-costs)).

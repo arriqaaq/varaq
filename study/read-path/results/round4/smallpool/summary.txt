@@ -1,0 +1,7 @@
+# get phase (1.2M gets: the 1M warm-up and the 200K timed), pool 16,384 frames for a tree of 21,416 pages, per get
+                 instructions data reads L1d misses LL misses
+           prev4      3732.79     894.62      37.92     24.46
+              t4      3648.00     880.84      37.88     24.47
+   no_hintsearch      3682.62     898.35      37.87     24.47
+     no_fasthash      3684.47     882.54      37.89     24.42
+    no_placehome      3649.79     881.68      37.89     24.51

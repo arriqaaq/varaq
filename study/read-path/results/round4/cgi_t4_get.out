@@ -1,0 +1,1938 @@
+# callgrind format
+version: 1
+creator: callgrind-3.22.0
+pid: 8849
+cmd:  /tmp/claude-0/s/479831670595/scratchpad/rp/r4bin2/layers_t4_vg --mode tree --phases get --ops 200000 --threads 1
+part: 1
+
+
+desc: I1 cache: 65536 B, 64 B, 16-way associative
+desc: D1 cache: 49152 B, 64 B, 12-way associative
+desc: LL cache: 8388608 B, 64 B, 16-way associative
+
+desc: Timerange: Basic block 0 - 1766069543
+desc: Trigger: Program termination
+
+positions: instr line
+events: Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw
+summary: 1876011490 357621744 209377524 69 15617198 3 69 6197484 3
+
+
+ob=/tmp/claude-0/s/479831670595/scratchpad/rp/r4bin2/layers_t4_vg
+fl=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/rt.rs
+fn=std::rt::lang_start::<()>::{closure#0}
+cfi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/sys/backtrace.rs
+cfn=std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()>
+calls=1 0x4f9b0 162 
+0x4ff17 206 1876011490 357621744 209377524 69 15617198 3 69 6197484 3
+
+fn=std::rt::lang_start_internal
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs
+cfn=std::rt::lang_start::<()>::{closure#0}
+calls=1 0x4ff10 206 
+0x8c99b 287 1876011490 357621744 209377524 69 15617198 3 69 6197484 3
+fe=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/rt.rs
+
+fl=???
+fn=(below main)
+cob=/usr/lib/x86_64-linux-gnu/libc.so.6
+cfi=./csu/../csu/libc-start.c
+cfn=__libc_start_main@@GLIBC_2.34
+calls=1 0x2a200 242 
+0x2c21f 0 1876011490 357621744 209377524 69 15617198 3 69 6197484 3
+
+fn=main
+cfi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/rt.rs
+cfn=std::rt::lang_start_internal
+calls=1 0x8c4f0 152 
+0x5ca3e 0 1876011490 357621744 209377524 69 15617198 3 69 6197484 3
+
+fl=/home/user/varaq-rp/crates/varaq/src/tree.rs
+fn=<varaq::tree::Tree>::descend
+0xdb7b0 1228 1200000 0 1200000
+0xdb7b1 1228 1200000
+0xdb7b4 1228 1200000 0 1200000
+0xdb7b6 1228 1200000 0 1200000
+0xdb7b8 1228 1200000 0 1200000
+0xdb7ba 1228 1200000 0 1200000
+0xdb7bc 1228 1200000 0 1200000
+0xdb7bd 1228 1200000
+0xdb7c4 1228 1200000
+0xdb7c7 1228 1200000
+0xdb7ca 1228 1200000
+0xdb7d4 1257 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdb7db 3905 1200000 1200000 0 0 1 0 0 1
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xdb7e2 74 1200000
+0xdb7e5 74 1200000
+0xdb7e9 74 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/result.rs
+0xdb7ee 1020 1200000
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xdb817 74 1200000
+0xdb819 74 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdb81e 3904 1200000 1200000
+0xdb825 3905 1200000 1200000
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xdb82c 194 1200000
+0xdb82f 194 1200000
+0xdb833 194 1200000
+0xdb838 194 1200000
+0xdb83b 194 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/result.rs
+0xdb83f 2173 1200000
+0xdb842 2173 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdb848 3905 1200000 1200000
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xdb84b 194 1200000
+0xdb84e 194 1200000
+0xdb852 194 1200000
+0xdb857 194 1200000
+0xdb85a 194 1200000
+0xdb85d 503 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/result.rs
+0xdb860 2173 1200000
+0xdb866 0 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/option.rs
+0xdb869 1335 1200000
+0xdb86f 1335 1200000
+0xdb873 1335 1200000 0 1200000
+0xdb87a 1335 1200000
+0xdb87e 1335 1200000 0 1200000
+0xdb885 1335 1200000
+0xdb88f 1335 1200000
+0xdb891 1335 1200000 0 1200000
+0xdb899 1335 1200000 0 1200000
+0xdb89d 1335 1200000 0 1200000
+0xdb8a4 1335 1200000 0 1200000
+0xdb8ab 1335 1200000 0 1200000
+0xdb8b2 1335 1200000 0 1200000
+0xdb8b6 0 1200000 0 1200000
+0xdb8ba 0 1200000 0 1200000
+0xdb8be 0 1200000 0 1200000
+0xdb8c2 0 1200000 0 1200000
+0xdb8c6 0 1200000
+fi=/home/user/varaq-rp/crates/varaq/src/bufmgr/pool.rs
+0xdb8ca 102 1200000 1200000
+fi=/home/user/varaq-rp/crates/varaq/src/bufmgr/translate.rs
+0xdb8d1 82 1200000
+0xdb8d3 82 1200000
+fi=/home/user/varaq-rp/crates/varaq/src/bufmgr/pool.rs
+0xdb8d8 99 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/bool.rs
+0xdb8db 66 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/option.rs
+0xdb8b6 0 3600000 0 3600000
+0xdb8ba 0 3600000 0 3600000
+0xdb8be 0 3600000 0 3600000
+0xdb8c2 0 3600000 0 3600000
+0xdb8c6 0 3600000
+fi=/home/user/varaq-rp/crates/varaq/src/bufmgr/pool.rs
+0xdb8ca 102 3600000 3600000
+fi=/home/user/varaq-rp/crates/varaq/src/bufmgr/translate.rs
+0xdb8d1 82 3600000
+0xdb8d3 82 3600000
+fi=/home/user/varaq-rp/crates/varaq/src/bufmgr/pool.rs
+0xdb8d8 99 3600000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/bool.rs
+0xdb8db 66 3600000
+fi=/home/user/varaq-rp/crates/varaq/src/bufmgr/pool.rs
+0xdb8e1 99 4800000 4800000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ptr/mut_ptr.rs
+0xdb8e8 961 4800000
+0xdb8ef 961 4800000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdb8f3 3905 4800000 4800000 0 0 2179725 0 0 479864
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+0xdb8f8 552 4800000
+0xdb8fb 552 4800000
+0xdb8fd 552 4800000
+0xdb8ff 552 4800000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdb901 3905 4800000 4800000
+fi=/home/user/varaq-rp/crates/varaq/src/frame.rs
+0xdb905 165 4800000 4800000
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+0xdb909 569 4800000
+0xdb90b 0 4800000
+0xdb90e 0 4800000
+0xdbb5f 0 4800000
+fi=/home/user/varaq-rp/crates/varaq/src/frame.rs
+0xdbb62 5 4800000
+0xdbb65 5 4800000
+0xdbb67 5 4800000
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+0xdbb69 626 4800000
+0xdbb6f 587 4800000
+0xdbb73 587 4800000 0 4800000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdbb7a 3905 4800000 4800000
+0xdbb7e 3905 4800000
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xdbb88 74 4800000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/result.rs
+0xdbb8b 1020 4800000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdbb91 3904 4800000 4800000
+fi=/home/user/varaq-rp/crates/varaq/src/frame.rs
+0xdbb95 151 4800000
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+0xdbb98 591 4800000
+0xdbb9e 594 4800000
+0xdbba1 594 4800000 0 4800000
+0xdbba5 594 4800000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/result.rs
+0xdbbee 0 4800000
+0xdbbf0 0 4800000
+0xdbbf5 0 4800000 4800000
+0xdbbf9 0 4800000
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+0xdbbfc 1284 4800000
+0xdbc00 1284 4800000 0 4800000
+0xdbc07 1284 4800000 0 4800000
+0xdbc0e 1279 4800000
+0xdbc11 1279 4800000
+0xdbc18 1279 4800000
+0xdbc1c 1279 4800000 4800000
+0xdbc20 1279 4800000 4800000
+0xdbc28 0 4800000 4800000
+0xdbc2b 0 4800000
+0xdbc35 0 4800000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/result.rs
+0xdbc38 2173 4800000
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+0xdbc3e 1306 4800000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/result.rs
+0xdbc43 2173 4800000
+0xdbc46 2173 4800000
+0xdbc4c 0 4800000 0 4800000
+0xdbc53 0 4800000 4800000
+0xdbc58 0 4800000 4800000
+0xdbc5c 0 4800000 4800000
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+0xdbc63 1307 4800000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xdbc65 2584 3600000 0 3600000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdbc68 3905 3600000 3600000
+fi=/home/user/varaq-rp/crates/varaq/src/frame.rs
+0xdbc6c 69 3600000
+0xdbc6f 69 3600000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdbc71 3905 3600000 3600000
+fi=/home/user/varaq-rp/crates/varaq/src/frame.rs
+0xdbc75 70 3600000 3600000
+0xdbc78 70 3600000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdbc7a 3905 3599994 3599994
+fi=/home/user/varaq-rp/crates/varaq/src/frame.rs
+0xdbc7e 71 3599994 3599994
+0xdbc81 71 3599994
+0xdbc83 0 8503 8503
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdbc86 3890 8503 0 8503
+0xdbc8a 3890 8503 8503
+0xdbc8e 3890 8503 0 8503
+0xdbc92 3890 8503 0 8503
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xdbc96 499 8503 8503
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdbc9d 69 8503 0 8503
+0xdbca8 69 8503
+0xdbcaf 69 8503 0 8503
+0xdbcb6 69 8503 0 8503
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdbcbd 3905 8503 8503 0 0 8503 0 0 8231
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/option.rs
+0xdbcc1 1335 8503
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+0xdbcc5 1323 8503
+0xdbcc7 1323 8503 8503
+0xdbcce 1323 8503 8503
+0xdbcd5 1323 8503
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xdbc96 499 4791497 4791497
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdbc9d 69 4791497 0 4791497
+0xdbca8 69 4791497
+0xdbcaf 69 4791497 0 4791497
+0xdbcb6 69 4791497 0 4791497
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdbcbd 3905 4791497 4791497 0 0 2170273 0 0 458733
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/option.rs
+0xdbcc1 1335 4791497
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+0xdbcc5 1323 4791497
+0xdbcc7 1323 4791497 4791497
+0xdbcce 1323 4791497 4791497
+0xdbcd5 1323 4791497
+0xdbcdb 0 3600000 0 3600000
+0xdbce2 1343 3600000
+0xdbce6 1343 3600000 0 3600000
+0xdbcea 1343 3600000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/result.rs
+0xdbd17 0 3600000 0 3600000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdbd1e 3905 3600000 3600000
+0xdbd22 3905 3600000 3600000
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdbd26 302 3600000
+0xdbd2a 302 3600000
+0xdbd2d 302 3600000 0 3600000
+0xdbd31 222 3600000
+0xdbd37 222 3600000
+0xdbd3d 0 3600000
+0xdbd41 0 3600000 3600000
+0xdbd48 225 3600000
+0xdbd4b 225 3600000
+0xdbd4e 225 3600000
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+0xdbe2f 0 3600000 3600000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/slice/index.rs
+0xdbe36 89 3600000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/slice/mod.rs
+0xdbe3a 328 3600000
+0xdbe3e 328 3600000 0 3600000
+0xdbe42 328 3600000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xdbe98 701 3600000 3600000 0 0 1199776 0 0 1114111
+0xdbe9d 701 3600000 3600000 0 0 220754 0 0 203998
+0xdbea3 701 3600000 0 3600000
+0xdbeaa 701 3600000 3600000
+0xdbeae 0 3600000 0 3600000
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdbeb5 240 3600000
+0xdbeb8 240 3600000
+0xdbebc 311 3600000
+0xdbec0 311 3600000 0 3600000
+0xdbec7 311 3600000
+0xdbec9 0 1204552
+0xdbecb 311 1204552
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdbed0 3905 2395448 2395448 0 0 979071 0 0 313
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdbed4 330 2395448
+0xdbed6 330 2395448
+0xdbed9 330 2395448
+0xdbedc 330 2395448
+0xdbedf 330 2395448
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdbee3 3905 2395448 2395448
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdbee8 330 2395448
+0xdbeeb 330 2395448
+0xdbeef 330 2395448
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdbef3 3905 2395448 2395448
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdbef8 330 2395448
+0xdbefb 330 2395448
+0xdbeff 324 2395448
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdbf06 3905 2395448
+0xdbf09 3905 2395448 2395448
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdbf0e 325 2395448
+0xdbf12 330 2395448
+0xdbf14 330 2395448
+0xdbf17 330 2395448
+0xdbf1b 330 2395448
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdbf1f 3905 2395448 2395448
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdbf24 325 2395448
+0xdbf26 325 2395448
+0xdbf29 325 2395448
+0xdbf2e 335 2395448
+0xdbf30 335 2395448
+0xdbf33 335 2395448
+0xdbf37 335 2395448
+0xdbf3a 337 2395448
+0xdbf3e 337 2395448
+0xdbf44 337 2046423
+0xdbf4c 337 2046423
+0xdbf53 337 2046423
+0xdbf57 337 2046423
+0xdbf5a 337 2046423
+0xdbf5e 337 2046423
+0xdbf61 337 2046423
+0xdbf65 337 2046423
+0xdbf68 337 2046423
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdbf6c 3905 2046423
+0xdbf6f 3905 2046423
+0xdbf73 3905 2046423 2046423
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdbf78 325 2046423
+0xdbf7a 325 2046423
+0xdbf7e 325 2046423
+0xdbf83 337 2046423
+0xdbf86 337 2046423
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdbf6c 3905 14156
+0xdbf6f 3905 14156
+0xdbf73 3905 14156 14156
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdbf78 325 14156
+0xdbf7a 325 14156
+0xdbf7e 325 14156
+0xdbf83 337 14156
+0xdbf86 337 14156
+0xdbf8c 337 15096
+0xdbf90 337 15096
+0xdbf93 337 15096
+0xdbf97 337 15096
+0xdbf9b 337 15096
+0xdbf9d 337 940
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdbfc0 3905 364314 364314
+0xdbfc4 3905 364314
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc025 340 349025
+0xdc028 340 349025
+0xdc02f 340 349025
+0xdc033 0 349025
+0xdc036 342 349025
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xdc03a 1050 349025
+0xdc03d 1050 349025
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc033 0 940
+0xdc036 342 940
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xdc03a 1050 940
+0xdc03d 1050 940
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc036 342 2045483
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xdc03a 1050 2045483
+0xdc03d 1050 2045483
+0xdc043 0 2395448
+0xdc046 0 2395448
+0xdc049 1050 2395448 2395448
+0xdc04d 1050 2395448
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc053 262 3600000
+0xdc056 262 3600000
+0xdc05c 0 3600000
+0xdc05f 0 3600000 3600000
+0xdc066 262 3600000
+0xdc069 262 3600000 0 3600000
+0xdc070 262 3600000 3600000
+0xdc077 262 3600000 0 3600000
+0xdc07e 262 3600000 3600000
+0xdc085 262 3600000
+0xdc087 0 3784039
+0xdc08a 0 3784039
+0xdc094 0 3784039 3784039
+0xdc098 262 3784039
+0xdc09b 262 3784039
+0xdc0a1 263 8301432
+0xdc0a4 263 8301432
+0xdc0a7 263 8301432
+0xdc0aa 263 8301432
+0xdc0ad 264 8301432
+0xdc0b5 264 8301432
+0xdc0b9 264 8301432
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/slice/index.rs
+0xdc0bd 219 8301432
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/option.rs
+0xdc0c4 1226 8301432
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdc0ca 3905 8301432
+0xdc0ce 3905 8301432 8301432 0 0 1943406 0 0 13776
+0xdc0d3 0 8301432 0 8301432
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc0da 266 8301432
+0xdc0dd 266 8301432
+0xdc0e0 266 8301432
+0xdc0e3 266 8301432
+0xdc0e8 267 8301432
+0xdc0eb 267 8301432
+0xdc0f1 0 76407 0 76407
+0xdc0f5 0 76407 0 76407
+0xdc0f9 0 76407
+0xdc0fd 195 76407
+0xdc101 195 76407
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xdc105 212 76407
+0xdc10b 212 76407
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdc111 3905 76407 76407 0 0 6437 0 0 71
+0xdc116 3905 76407 76407
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc11b 668 76407
+0xdc11f 671 76407
+0xdc122 671 76407 0 76407
+0xdc126 641 76407
+0xdc12a 641 76407
+0xdc130 0 76407
+0xdc133 0 76407
+0xdc136 0 76407
+0xdc138 0 76407
+0xdc13b 673 76407
+0xdc13f 673 76407
+0xdc142 673 76407 0 76407
+0xdc146 673 76407 76407
+0xdc14a 641 76407
+0xdc14c 641 76407
+0xdc14e 641 76407
+0xdc153 641 76407
+0xdc159 0 76407
+0xdc15d 392 76407
+0xdc163 392 76407 76407
+0xdc167 392 76407
+0xdc16d 131 76407
+0xdc170 131 76407 0 76407
+0xdc177 131 76407
+0xdc17b 131 76407
+0xdc180 131 76407
+0xdc183 131 76407 0 76407
+0xdc18a 131 76407
+0xdc18d 131 76407
+0xdc192 131 76407 0 76407
+0xdc199 131 76407
+0xdc19c 131 76407 0 76407
+0xdc1a3 131 76407
+0xdc1aa 131 76407
+0xdc1ad 0 76407 76407
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/cmp.rs
+0xdc1b1 1077 76407
+0xdc1b5 1077 76407
+0xdc1b9 1077 76407
+0xdc1be 1077 76407
+0xdc1c1 1077 76407
+0xdc1c5 1077 76407 76407
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc1c9 397 76407
+0xdc1cd 397 76407
+0xdc1d1 130 76407
+0xdc1d4 130 76407
+0xdc1d8 131 76407
+0xdc1df 131 76407
+0xdc1e6 131 76407
+0xdc1ad 0 1976 1976
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/cmp.rs
+0xdc1b1 1077 1976
+0xdc1b5 1077 1976
+0xdc1b9 1077 1976
+0xdc1be 1077 1976
+0xdc1c1 1077 1976
+0xdc1c5 1077 1976 1976
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc1c9 397 1976
+0xdc1cd 397 1976
+0xdc1d1 130 1976
+0xdc1d4 130 1976
+0xdc1d8 131 1976
+0xdc1df 131 1976
+0xdc1e6 131 1976
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xdc230 212 78383
+0xdc237 212 78383
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdc23d 3905 78383 78383 0 0 74173 0 0 11004
+0xdc242 3905 78383 78383 0 0 9164 0 0 1530
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc247 137 78383 78383
+0xdc24e 137 78383
+0xdc250 0 48940 48940
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xdc254 211 48940
+0xdc257 211 48940
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdc25b 3905 48940
+0xdc25f 3905 48940
+0xdc264 3905 48940 48940 0 0 5921 0 0 590
+0xdc269 3905 48940
+0xdc26b 0 29443
+0xdc26d 0 29443 29443
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc274 619 29443
+0xdc276 619 29443
+0xdc27a 620 29443
+0xdc27d 620 29443
+0xdc284 620 29443
+0xdc288 620 29443
+0xdc28d 620 29443
+0xdc290 620 29443
+0xdc294 620 29443
+0xdc29a 620 29443
+0xdc29e 620 29443
+0xdc2a5 620 29443
+0xdc2a9 620 29443
+0xdc2ad 620 29443
+0xdc2b0 619 29443
+0xdc2b5 620 29443
+0xdc2b9 620 29443
+0xdc2bc 620 29443
+0xdc2bf 623 29443
+0xdc2c2 623 29443
+0xdc2c9 623 29443
+0xdc2cb 623 29443
+0xdc2cf 623 29443
+0xdc2d6 623 29443
+0xdc2db 623 29443
+0xdc2dd 623 29443
+0xdc2e1 623 29443
+0xdc2e5 623 29443
+0xdc2e9 623 29443
+0xdc2ec 623 29443
+0xdc2ef 623 29443
+0xdc2f3 623 29443
+0xdc2f7 624 29443
+0xdc2fa 624 29443
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xdc2fd 701 29443
+0xdc300 701 29443
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc303 0 29443
+0xdc307 0 29443 29443
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xdc30b 1050 29443
+0xdc30e 1050 29443
+0xdc311 1050 29443
+0xdc316 1050 29443
+0xdc31a 1050 29443 29443
+0xdc321 1050 29443
+0xdc325 1050 29443
+0xdc32a 1050 29443
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/slice/mod.rs
+0xdc32e 328 29443
+0xdc332 328 29443
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdc26d 0 48940 48940
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc274 619 48940
+0xdc276 619 48940
+0xdc27a 620 48940
+0xdc27d 620 48940 48940
+0xdc284 620 48940
+0xdc288 620 48940
+0xdc28d 620 48940
+0xdc290 620 48940
+0xdc294 620 48940
+0xdc29a 620 48940
+0xdc29e 620 48940 48940
+0xdc2a5 620 48940
+0xdc2a9 620 48940
+0xdc2ad 620 48940
+0xdc2b0 619 48940
+0xdc2b5 620 48940
+0xdc2b9 620 48940
+0xdc2bc 620 48940
+0xdc2bf 623 48940
+0xdc2c2 623 48940
+0xdc2c9 623 48940
+0xdc2cb 623 48940
+0xdc2cf 623 48940
+0xdc2d6 623 48940
+0xdc2db 623 48940
+0xdc2dd 623 48940
+0xdc2e1 623 48940
+0xdc2e5 623 48940
+0xdc2e9 623 48940
+0xdc2ec 623 48940
+0xdc2ef 623 48940
+0xdc2f3 623 48940
+0xdc2f7 624 48940
+0xdc2fa 624 48940
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xdc2fd 701 48940
+0xdc300 701 48940
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc303 0 48940
+0xdc307 0 48940 48940
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xdc30b 1050 48940
+0xdc30e 1050 48940
+0xdc311 1050 48940
+0xdc316 1050 48940
+0xdc31a 1050 48940 48940
+0xdc321 1050 48940
+0xdc325 1050 48940
+0xdc32a 1050 48940
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/slice/mod.rs
+0xdc32e 328 48940
+0xdc332 328 48940
+0xdc334 328 47114
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xdc338 1050 47114
+0xdc37a 701 31269 31269
+0xdc37f 701 31269 31269 0 0 1964 0 0 1817
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc385 629 31269
+0xdc388 629 31269
+0xdc38b 629 31269
+0xdc38e 629 31269
+0xdc391 629 31269
+0xdc394 629 31269
+0xdc385 629 47114
+0xdc388 629 47114
+0xdc38b 629 47114
+0xdc38e 629 47114
+0xdc391 629 47114
+0xdc394 629 47114
+0xdc39a 630 27649
+0xdc39e 630 27649
+0xdc3a2 630 27649
+0xdc3a8 630 1976
+0xdc3ac 630 1976
+0xdc3b0 630 1976
+0xdc3b4 630 1976
+0xdc3bf 0 47114
+0xdc3c4 0 47114
+0xdc3c9 611 47114
+0xdc3cc 611 47114
+0xdc3ce 0 45138 45138
+0xdc3d5 0 45138 45138
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xdc3dc 701 45138 45138
+0xdc3e3 701 45138 45138
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc3ea 611 45138
+0xdc3ed 611 45138
+0xdc3ef 611 45138
+0xdc3f1 611 45138
+0xdc3f5 611 45138
+0xdc3fa 611 45138
+0xdc3fd 611 45138
+0xdc401 611 45138
+0xdc406 611 45138
+0xdc40a 611 45138
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/cmp.rs
+0xdc40f 2011 8225025
+0xdc412 2011 8225025
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc415 273 8225025
+0xdc418 273 8225025
+0xdc41e 273 3758222
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/cmp.rs
+0xdc717 2011 50734
+0xdc71a 2011 50734
+0xdc71d 2011 50734
+0xdc720 2011 50734
+0xdc723 2011 50734
+0xdc726 2011 50734
+0xdc729 2011 50734
+0xdc72b 2011 25673
+0xdc72e 2011 25673
+0xdc731 2011 25673
+0xdc735 2011 25673 25673
+0xdc739 2011 25673
+0xdc73c 2011 25673
+0xdc740 2011 25673
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc743 0 25673
+0xdc746 0 25673
+0xdc749 0 25673 25673
+0xdc74d 0 25673 25673
+0xdc754 0 25673
+0xdc746 0 50734
+0xdc749 0 50734 50734
+0xdc74d 0 50734 50734
+0xdc754 0 50734
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/cmp.rs
+0xdc764 0 76407 76407
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc768 273 76407
+0xdc76b 273 76407
+0xdc771 273 4517393
+0xdc774 273 4517393
+0xdc779 273 4517393
+0xdc783 273 4517393 4517393
+0xdc787 273 4517393
+0xdc78d 274 4491720
+0xdc790 274 4491720
+0xdc793 274 4491720 4491720
+0xdc79a 262 4491720
+0xdc79d 262 4491720
+0xdc7a3 262 2291065
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+0xdc7d2 1671 3574327 3574327
+0xdc7d6 1671 3574327
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc7dc 194 3235686
+0xdc7e3 194 3235686
+0xdc7e6 195 3235686
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdc7ec 3905 3235686 3235686 0 0 57029 0 0 583
+0xdc7f1 3905 3235686 3235686 0 0 12911 0 0 72
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc7f9 668 3235686
+0xdc7fb 668 3235686
+0xdc7fe 668 3235686
+0xdc802 671 3235686
+0xdc805 641 3235686
+0xdc809 641 3235686
+0xdc80f 673 3235686
+0xdc812 673 3235686
+0xdc816 673 3235686
+0xdc819 673 3235686
+0xdc81d 641 3235686
+0xdc823 0 3235686
+0xdc826 641 3235686
+0xdc829 641 3235686
+0xdc82c 641 3235686
+0xdc832 641 3235686
+0xdc838 0 3235686
+0xdc83b 537 3235686
+0xdc83d 537 3235686
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xdc83f 212 1913398
+0xdc844 212 1913398
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc84a 0 1913398
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdc851 3905 1913398
+0xdc854 3905 1913398 1913398 0 0 1307742 0 0 133991
+0xdc859 3905 1913398 1913398 0 0 166723 0 0 13185
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xdc85e 541 1913398
+0xdc862 541 1913398
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdc864 3905 1322288 1322288 0 0 538880 0 0 24184
+0xdc869 0 1322288 0 1322288
+0xdc86d 0 1322288
+0xdc877 0 1322288 1322288
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xdc87b 502 1322288 1322288
+0xdc882 502 1322288 1322288
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdc889 3905 1322288 1322288
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xdc88c 194 1322288
+0xdc88f 194 1322288 1322288
+0xdc893 194 1322288 1322288
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/result.rs
+0xdc89a 2173 1322288
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdc869 0 1913398 0 1913398
+0xdc86d 0 1913398
+0xdc877 0 1913398 1913398
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xdc87b 502 1913398 1913398
+0xdc882 502 1913398 1913398
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdc889 3905 1913398 1913398
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xdc88c 194 1913398
+0xdc88f 194 1913398 1913398
+0xdc893 194 1913398 1913398
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/result.rs
+0xdc89a 2173 1913398
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xdc87b 502 364314 364314
+0xdc882 502 364314 364314
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xdc889 3905 364314 364314
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xdc88c 194 364314
+0xdc88f 194 364314 364314
+0xdc893 194 364314 364314
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/result.rs
+0xdc89a 2173 364314
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+0xdc8a0 1349 3600000
+0xdc8a2 1349 3600000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/result.rs
+0xdc8a7 2173 3600000
+0xdc8aa 2173 3600000
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+0xdc8b0 594 3600000
+0xdc8b3 1351 3600000
+0xdc8ce 0 3600000 3600000
+fi=/home/user/varaq-rp/crates/varaq/src/frame.rs
+0xdc8d5 57 3600000
+0xdc8d9 57 3600000 0 3600000
+0xdc8e0 57 3600000
+0xdc8e3 57 3600000
+0xdc8ed 57 3600000 3600000
+0xdc8f4 57 3600000 3600000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/option.rs
+0xdc8fb 1335 3600000
+0xdc903 0 25673
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+0xdc906 1671 25673 25673
+0xdc90a 1671 25673
+0xdc945 1230 1200000
+0xdc948 1230 1200000
+0xdc94f 1230 1200000 1200000
+0xdc950 1230 1200000 1200000
+0xdc952 1230 1200000 1200000
+0xdc954 1230 1200000 1200000
+0xdc956 1230 1200000 1200000
+0xdc958 1230 1200000 1200000
+0xdc959 1230 1200000
+0xdc95c 1230 1200000 1200000
+0xdc971 1323 1200000
+0xdc974 1323 1200000
+0xdc977 1323 1200000
+0xdc97d 1325 1200000
+0xdc981 1325 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/result.rs
+0xdc9a8 0 1200000 1200000
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+0xdc9af 1330 1200000 0 1200000
+0xdc9b2 1330 1200000 0 1200000
+0xdc9b6 1330 1200000 1200000
+0xdc9bd 1330 1200000 0 1200000
+0xdc9c1 1330 1200000 1200000
+0xdc9c5 1330 1200000 0 1200000
+0xdc9c9 1330 1200000 0 1200000
+0xdc9cd 1330 1200000 0 1200000
+fi=/home/user/varaq-rp/crates/varaq/src/lib.rs
+0xdc9d1 0 1200000
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+
+fn=<varaq::tree::Tree>::lookup_into
+0xd34f0 828 1200000 0 1200000 1 0 0 1
+0xd34f1 828 1200000
+0xd34f4 828 1200000 0 1200000
+0xd34f6 828 1200000 0 1200000
+0xd34f8 828 1200000 0 1200000
+0xd34fa 828 1200000 0 1200000
+0xd34fc 828 1200000 0 1200000
+0xd34fd 828 1200000 0 0 1 0 0 1
+0xd3504 828 1200000 0 1200000
+0xd3508 829 1200000 0 1200000
+0xd350f 829 1200000 0 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/option.rs
+0xd3516 742 1200000 1200000 0 0 1 0 0 1
+0xd351d 742 1200000
+0xd3520 742 1200000
+0xd3522 742 1200000 1200000
+0xd3529 742 1200000
+0xd352c 742 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xd354b 3905 1200000 1200000 0 1 0 0 1
+0xd3552 3905 1200000
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+0xd3554 0 1200000
+0xd3556 0 1200000
+0xd3558 0 1200000 0 1200000
+0xd355f 0 1200000 0 1200000
+0xd3563 0 1200000 0 1200000
+0xd3567 209 1200000 0 1200000
+0xd3572 209 1200000 0 1200000
+0xd357d 209 1200000 0 1200000 1 0 0 1
+0xd3588 209 1200000 1200000
+0xd358c 986 1200000
+0xd3590 986 1200000 0 1200000
+0xd3597 986 1200000
+0xd359b 986 1200000 0 1200000
+0xd35a2 986 1200000 0 1200000
+0xd35ac 986 1200000 0 1200000
+0xd35b3 986 1200000 0 1200000
+0xd35ba 986 1200000
+0xd35bc 986 1200000 0 1200000 1 0 0 1
+0xd35c6 0 1200000 0 1200000
+0xd35cd 0 1200000 1200000
+0xd35d1 0 1200000 1200000
+0xd35d5 0 1200000
+0xd360f 968 1200000 1200000 0 1 0 0 1
+0xd3616 842 1200000
+0xd37c0 843 1200000 0 0 1 0 0 1
+0xd37c7 843 1200000
+0xd37ca 843 1200000 1200000
+0xd37ce 843 1200000
+0xd37d1 843 1200000
+0xd37d4 843 1200000 1200000 1200000 0 1 0 0 1
+cfn=<varaq::tree::Tree>::descend
+calls=1200000 0xdb7b0 1228 
+0xd37d4 843 1218642367 243991737 136973883 0 10882453 0 0 2466054
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/result.rs
+0xd37da 2173 1200000 1200000
+0xd37e2 0 1200000 1200000
+0xd37e9 0 1200000 1200000
+0xd37f0 2173 1200000
+0xd37f2 2174 1200000 1200000
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+0xd37f8 849 1200000 0 1200000
+0xd37ff 849 1200000 0 1200000 1 0 0 1
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xd3806 3905 1200000 1200000
+0xd380a 3905 1200000 1200000
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd380e 302 1200000
+0xd3812 302 1200000
+0xd3816 302 1200000
+0xd381b 222 1200000
+0xd3822 222 1200000
+fi=/home/user/varaq-rp/crates/varaq/src/lib.rs
+0xd386c 0 1200000 0 0 1 0 0 1
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd3870 225 1200000
+0xd3873 225 1200000
+0xd3876 225 1200000
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+0xd3a15 0 1200000 0 1200000 1 0 0 1
+0xd3a1b 0 1200000 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/slice/index.rs
+0xd3a1f 89 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/slice/mod.rs
+0xd3a23 328 1200000
+0xd3a27 328 1200000 0 1200000
+0xd3a2e 328 1200000
+0xd3a34 0 13
+0xd3a38 0 13
+0xd3a3b 0 13 0 0 1 0 0 1
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xd3a45 1050 13
+0xd3b38 701 1199987 1199987 0 1 0 0 1
+0xd3b3d 701 1199987 1199987 0 1 2925 0 1 2722
+0xd3b43 701 1199987 0 1199987
+0xd3b47 701 1199987
+0xd3b51 0 1199987 0 1199987
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd3b58 240 1199987
+0xd3b5b 240 1199987
+0xd3b5f 311 1199987
+0xd3b62 311 1199987
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xd3b51 0 13 0 13
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd3b58 240 13
+0xd3b5b 240 13
+0xd3b5f 311 13
+0xd3b62 311 13
+0xd3b64 0 790
+0xd3b66 0 790
+0xd3b69 0 790 790
+0xd3b6d 311 790
+0xd3b72 0 1199210 0 1199210
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xd3b76 3905 1199210 1199210 0 0 1196146 0 0 478403
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd3b7a 330 1199210
+0xd3b7c 330 1199210
+0xd3b7f 330 1199210 0 0 1 0 0 1
+0xd3b82 330 1199210
+0xd3b85 330 1199210
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xd3b89 3905 1199210 1199210
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd3b8e 330 1199210
+0xd3b91 330 1199210
+0xd3b95 330 1199210
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xd3b99 3905 1199210 1199210
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd3b9e 330 1199210
+0xd3ba1 330 1199210
+0xd3ba5 324 1199210
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xd3bac 3905 1199210
+0xd3baf 3905 1199210 1199210
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd3bb4 325 1199210
+0xd3bb8 330 1199210
+0xd3bba 330 1199210
+0xd3bbd 330 1199210 0 0 1 0 0 1
+0xd3bc1 330 1199210
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xd3bc5 3905 1199210 1199210
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd3bca 325 1199210
+0xd3bcc 325 1199210
+0xd3bcf 325 1199210
+0xd3bd4 335 1199210
+0xd3bd6 335 1199210
+0xd3bd9 335 1199210
+0xd3bdd 335 1199210
+0xd3be0 337 1199210
+0xd3be4 337 1199210
+0xd3bea 337 966597
+0xd3bf2 337 966597
+0xd3bf9 337 966597
+0xd3bfd 337 966597
+0xd3c00 337 966597 0 0 1 0 0 1
+0xd3c03 337 966597
+0xd3c07 337 966597
+0xd3c0a 337 966597
+0xd3c0e 337 966597
+0xd3c11 337 966597
+0xd3c15 337 966597 966597
+0xd3c19 0 966597
+0xd3c20 0 966597
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xd3c23 3905 966597
+0xd3c26 3905 966597
+0xd3c2a 3905 966597 966597
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd3c2f 325 966597
+0xd3c31 325 966597
+0xd3c35 325 966597
+0xd3c3a 337 966597
+0xd3c3d 337 966597 0 0 1 0 0 1
+0xd3c20 0 391870
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xd3c23 3905 391870
+0xd3c26 3905 391870
+0xd3c2a 3905 391870 391870
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd3c2f 325 391870
+0xd3c31 325 391870
+0xd3c35 325 391870
+0xd3c3a 337 391870
+0xd3c3d 337 391870
+0xd3c43 337 417910
+0xd3c47 337 417910
+0xd3c4a 337 417910
+0xd3c4d 337 417910
+0xd3c51 337 417910
+0xd3c55 337 417910
+0xd3c57 0 26040
+0xd3c5a 342 26040
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xd3c5e 1050 26040
+0xd3c61 1050 26040 26040
+0xd3c65 1050 26040
+0xd3c70 0 13
+0xd3c75 0 13 0 13
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd3c79 611 13
+0xd3c7c 611 13 0 0 1 0 0 1
+0xd3c81 611 13
+0xd3c87 0 13 13
+0xd3c8b 0 13
+0xd3c8e 0 13 13
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xd3c92 701 13 13
+0xd3c99 701 13 13
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd3ca0 611 13
+0xd3ca8 611 13
+0xd3caa 611 13
+0xd3cac 611 13
+0xd3caf 611 13
+0xd3cb3 611 13
+0xd3cb8 611 13
+0xd3cbb 611 13
+0xd3cbf 611 13
+0xd3cc4 611 13
+0xd3cc8 611 13 0 13
+0xd3ccc 611 13
+0xd3ccf 611 13
+0xd3cd4 340 232613 0 0 1 0 0 1
+0xd3cd8 340 232613
+0xd3cde 340 232613
+0xd3ce1 340 232613
+0xd3ce4 340 232613 232613
+0xd3ce8 342 232613
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xd3cec 1050 232613
+0xd3cef 1050 232613 232613
+0xd3cf3 1050 232613
+fi=/home/user/varaq-rp/crates/varaq/src/lib.rs
+0xd3da8 0 940557 0 0 1 0 0 1
+0xd3dab 0 940557
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd3dae 342 940557
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xd3db2 1050 940557
+0xd3db5 1050 940557 940557
+0xd3db9 1050 940557
+0xd3dbf 1050 1199210 0 0 1 0 0 1
+0xd3dc2 1050 1199210
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd3dc8 262 1200000
+0xd3dcb 262 1200000 1200000
+0xd3dcf 262 1200000
+0xd3dd5 0 1200000 1200000
+0xd3ddc 262 1200000
+0xd3ddf 262 1200000 0 1200000
+0xd3de6 262 1200000 1200000
+0xd3ded 262 1200000 0 1200000
+0xd3df4 262 1200000 0 1200000
+0xd3df8 262 1200000 0 1200000
+0xd3dff 262 1200000 0 0 1 0 0 1
+0xd3e01 0 298465 298465
+0xd3e08 262 298465
+0xd3e0b 262 298465
+0xd3e11 0 1869478 0 1869478
+0xd3e18 263 1869478
+0xd3e1b 263 1869478
+0xd3e1e 263 1869478
+0xd3e21 263 1869478 0 1869478
+0xd3e28 264 1869478
+0xd3e30 264 1869478
+0xd3e34 264 1869478
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/slice/index.rs
+0xd3e38 219 1869478
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/option.rs
+0xd3e3f 1226 1869478 0 0 1 0 0 1
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xd3e45 3905 1869478
+0xd3e49 3905 1869478 1869478 0 0 1388888 0 0 1205393
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd3e4e 0 1869478
+0xd3e52 0 1869478 1869478
+0xd3e59 266 1869478
+0xd3e5c 266 1869478
+0xd3e5f 266 1869478 0 1869478
+0xd3e66 266 1869478
+0xd3e6b 267 1869478
+0xd3e6e 267 1869478 0 1869478
+0xd3e75 267 1869478
+0xd3e7b 195 1215675
+0xd3e7e 195 1215675 0 0 1 0 0 1
+0xd3e82 195 1215675
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xd3e86 212 1215675
+0xd3e8c 212 1215675
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xd3e92 3905 1215675 1215675 0 0 105817 0 0 93480
+0xd3e97 3905 1215675 1215675
+0xd3e9c 3905 1215675 1215675
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd3ea3 668 1215675
+0xd3ea7 668 1215675
+0xd3eaa 671 1215675
+0xd3eae 641 1215675
+0xd3eb2 641 1215675
+0xd3eb8 0 1215675
+0xd3eba 0 1215675
+0xd3ebd 0 1215675
+0xd3ec0 673 1215675 0 0 1 0 0 1
+0xd3ec4 673 1215675
+0xd3ec7 673 1215675 0 1215675
+0xd3ecb 641 1215675
+0xd3ece 641 1215675
+0xd3ed0 641 1215675
+0xd3ed5 641 1215675
+0xd3edb 0 1215675 0 1215675
+0xd3ee2 0 1215675
+0xd3ee6 0 1215675 0 1215675
+0xd3eed 392 1215675
+0xd3ef3 392 1215675 1215675
+0xd3ef7 392 1215675
+0xd3efd 131 1215675
+0xd3f00 131 1215675 0 1215675 1 0 0 1
+0xd3f07 131 1215675
+0xd3f0b 131 1215675
+0xd3f10 131 1215675
+0xd3f13 131 1215675 0 1215675
+0xd3f1a 131 1215675
+0xd3f1d 131 1215675
+0xd3f22 131 1215675 0 1215675
+0xd3f29 131 1215675
+0xd3f2c 131 1215675 0 1215675
+0xd3f33 131 1215675
+0xd3f3a 131 1215675
+0xd3f3c 0 1215675
+0xd3f40 0 1215675 1215675 0 1 0 0 1
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/cmp.rs
+0xd3f44 1077 1215675
+0xd3f48 1077 1215675
+0xd3f4c 1077 1215675
+0xd3f51 1077 1215675 0 1215675
+0xd3f58 1077 1215675
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd3f5c 397 1215675
+0xd3f60 397 1215675
+0xd3f64 130 1215675
+0xd3f67 130 1215675
+0xd3f6b 131 1215675
+0xd3f72 131 1215675
+0xd3f79 131 1215675
+0xd3f40 0 1006 1006
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/cmp.rs
+0xd3f44 1077 1006
+0xd3f48 1077 1006
+0xd3f4c 1077 1006
+0xd3f51 1077 1006 0 1006
+0xd3f58 1077 1006
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd3f5c 397 1006
+0xd3f60 397 1006
+0xd3f64 130 1006
+0xd3f67 130 1006
+0xd3f6b 131 1006
+0xd3f72 131 1006
+0xd3f79 131 1006
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xd3fd0 212 1216681 0 0 1 0 0 1
+0xd3fd7 212 1216681
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xd3fdd 3905 1216681 1216681 0 0 1212610 0 0 1158464
+0xd3fe2 3905 1216681 1216681 0 0 156957 0 0 150757
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd3fe7 137 1216681 1216681
+0xd3fee 137 1216681
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xd3ff0 211 589529
+0xd3ff4 211 589529
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xd3ff8 3905 589529
+0xd3ffc 3905 589529
+0xd4001 3905 589529 589529 0 0 79106 0 0 75922
+0xd4006 3905 589529
+0xd4010 0 627152 0 0 1 0 0 1
+0xd4012 0 627152 627152
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd4019 619 627152
+0xd401c 619 627152
+0xd4020 620 627152
+0xd4023 620 627152
+0xd402a 620 627152
+0xd402e 620 627152
+0xd4033 620 627152
+0xd4036 620 627152
+0xd403a 620 627152
+0xd4040 620 627152 0 0 1 0 0 1
+0xd4044 620 627152
+0xd404b 620 627152
+0xd404f 620 627152
+0xd4053 620 627152
+0xd4056 619 627152
+0xd405b 620 627152
+0xd405f 620 627152
+0xd4062 620 627152
+0xd4065 623 627152
+0xd4068 623 627152
+0xd406f 623 627152
+0xd4071 623 627152
+0xd4075 623 627152
+0xd407c 623 627152 0 0 1 0 0 1
+0xd4081 623 627152
+0xd4083 623 627152
+0xd4087 623 627152
+0xd408b 623 627152 627152
+0xd4093 623 627152
+0xd4096 623 627152
+0xd4099 623 627152
+0xd409d 623 627152
+0xd40a1 624 627152
+0xd40a4 624 627152
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xd40a7 701 627152
+0xd40aa 701 627152
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd40ad 0 627152
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xd40b1 1050 627152
+0xd40b4 1050 627152
+0xd40b7 1050 627152
+0xd40bc 1050 627152
+0xd40c0 1050 627152 627152 0 1 0 0 1
+0xd40c7 1050 627152
+0xd40cb 1050 627152
+0xd40d0 1050 627152
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/slice/mod.rs
+0xd40d4 328 627152
+0xd40d8 328 627152
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xd4012 0 589529 589529
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd4019 619 589529
+0xd401c 619 589529
+0xd4020 620 589529
+0xd4023 620 589529 589529
+0xd402a 620 589529
+0xd402e 620 589529
+0xd4033 620 589529
+0xd4036 620 589529
+0xd403a 620 589529
+0xd4040 620 589529
+0xd4044 620 589529 589529
+0xd404b 620 589529
+0xd404f 620 589529
+0xd4053 620 589529
+0xd4056 619 589529
+0xd405b 620 589529
+0xd405f 620 589529
+0xd4062 620 589529
+0xd4065 623 589529
+0xd4068 623 589529
+0xd406f 623 589529
+0xd4071 623 589529
+0xd4075 623 589529
+0xd407c 623 589529
+0xd4081 623 589529
+0xd4083 623 589529
+0xd4087 623 589529
+0xd408b 623 589529 589529
+0xd4093 623 589529
+0xd4096 623 589529
+0xd4099 623 589529
+0xd409d 623 589529
+0xd40a1 624 589529
+0xd40a4 624 589529
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xd40a7 701 589529
+0xd40aa 701 589529
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd40ad 0 589529
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xd40b1 1050 589529
+0xd40b4 1050 589529
+0xd40b7 1050 589529
+0xd40bc 1050 589529
+0xd40c0 1050 589529 589529
+0xd40c7 1050 589529
+0xd40cb 1050 589529
+0xd40d0 1050 589529
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/slice/mod.rs
+0xd40d4 328 589529
+0xd40d8 328 589529
+0xd40da 328 1213363
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xd40de 1050 1213363
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd40e4 596 13
+0xd40e8 596 13 0 13
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ptr/mod.rs
+0xd40f0 551 13
+0xd40f7 551 13 13 13 0 13 0 0 8
+cob=/usr/lib/x86_64-linux-gnu/libc.so.6
+cfi=./string/../sysdeps/x86_64/multiarch/memmove-vec-unaligned-erms.S
+cfn=__memcpy_avx_unaligned_erms
+calls=13 0x188d80 255 
+0xd40f7 551 169 39 26
+0xd40fd 551 13 13
+0xd4104 551 13 13
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xd410b 701 13 13
+0xd4114 701 13 13
+0xd411d 701 13
+0xd4120 701 3318 3318
+0xd4125 701 3318 3318 0 0 40 0 0 38
+0xd412b 0 3318 3318
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd4132 629 3318
+0xd4135 629 3318
+0xd4138 629 3318
+0xd413b 629 3318
+0xd413e 629 3318
+0xd4141 629 3318
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xd412b 0 13 13
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd4132 629 13
+0xd4135 629 13
+0xd4138 629 13
+0xd413b 629 13
+0xd413e 629 13
+0xd4141 629 13
+0xd4132 629 1213350 0 0 1 0 0 1
+0xd4135 629 1213350
+0xd4138 629 1213350
+0xd413b 629 1213350
+0xd413e 629 1213350 0 0 1 0 0 1
+0xd4141 629 1213350
+0xd4147 630 1201006
+0xd414b 630 1201006 1201006
+0xd4153 630 1201006
+0xd415d 630 1201006 1201006
+0xd4161 630 1201006
+0xd4167 630 1006
+0xd416b 630 1006
+0xd416f 630 1006
+0xd4173 630 1006
+0xd4180 0 1213350 0 0 1 0 0 1
+0xd4185 0 1213350
+0xd418a 611 1213350
+0xd418d 611 1213350 1213350
+0xd4194 611 1213350
+0xd4196 0 1212344 1212344
+0xd419a 0 1212344 1212344
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xd419e 701 1212344 1212344
+0xd41a5 701 1212344 1212344
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd41ac 611 1212344
+0xd41af 611 1212344
+0xd41b1 611 1212344
+0xd41b3 611 1212344
+0xd41b7 611 1212344
+0xd41bc 611 1212344
+0xd41bf 611 1212344 0 0 1 0 0 1
+0xd41c3 611 1212344
+0xd41c8 611 1212344
+0xd41cc 611 1212344
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/cmp.rs
+0xd41d1 2011 653803
+0xd41d4 2011 653803
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd41d7 273 653803
+0xd41da 273 653803
+0xd41e0 273 290939
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/cmp.rs
+0xd42aa 2011 15675 0 0 1 0 0 1
+0xd42ad 2011 15675
+0xd42b0 2011 15675
+0xd42b3 2011 15675
+0xd42b6 2011 15675
+0xd42b9 2011 15675
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd42bc 0 15675
+0xd42bf 0 15675
+0xd42c9 0 15675 15675
+0xd42cd 0 15675
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/cmp.rs
+0xd42cf 2011 1200000 0 0 1 0 0 1
+0xd42d2 2011 1200000
+0xd42d5 2011 1200000
+0xd42d9 2011 1200000 1200000
+0xd42dd 2011 1200000
+0xd42e0 2011 1200000
+0xd42e4 2011 1200000
+0xd42e7 2011 1200000
+0xd42ea 2011 1200000
+0xd42ed 0 1200000 1200000
+0xd42f1 0 1200000 1200000
+0xd42f5 0 1200000 1200000
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd42fc 273 1200000
+0xd42ff 273 1200000 0 0 1 0 0 1
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/cmp.rs
+0xd42ed 0 15675 15675
+0xd42f1 0 15675 15675
+0xd42f5 0 15675 15675
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd42fc 273 15675
+0xd42ff 273 15675
+0xd4305 273 7526
+0xd466f 273 1571013 0 0 1 0 0 1
+0xd4672 273 1571013
+0xd4677 273 1571013
+0xd467d 0 371013 371013 0 1 0 0 1
+0xd4684 274 371013
+0xd4687 274 371013 371013
+0xd468e 262 371013
+0xd4691 262 371013
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/result.rs
+0xd4889 0 1200000 1200000 0 1 0 0 1
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd4890 195 1200000
+0xd4894 195 1200000
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xd4898 212 1200000
+0xd489f 212 1200000
+0xd48a1 0 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xd48a4 3905 1200000 1200000
+0xd48a9 3905 1200000 1200000
+0xd48ae 3905 1200000 1200000
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd48b5 668 1200000
+0xd48b9 671 1200000
+0xd48bc 641 1200000
+0xd48c0 641 1200000 0 0 1 0 0 1
+0xd48c2 0 1200000
+0xd48c5 0 1200000
+0xd48c9 0 1200000
+0xd48cd 672 1200000
+0xd48cf 672 1200000
+0xd48d2 641 1200000
+0xd48d5 641 1200000
+0xd48d9 641 1200000
+0xd48df 641 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/result.rs
+0xd48ed 2173 1200000
+0xd48f1 2173 1200000
+0xd48f7 2173 1200000 1200000
+0xd48fa 2173 1200000
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+0xd4a69 0 1200000 0 0 1 0 0 1
+0xd4a6d 893 1200000
+0xd4a6f 893 1200000
+0xd4a71 908 1200000
+0xd4a73 908 1200000 1200000
+0xd4a77 908 1200000
+0xd4a7d 909 1200000 1200000 0 1 0 0 1
+0xd4a84 909 1200000 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/cmp.rs
+0xd4a8b 1077 1200000
+0xd4a8e 1077 1200000
+fi=/home/user/varaq-rp/crates/varaq/src/node/reader.rs
+0xd4a92 27 1200000
+0xd4a95 27 1200000 0 1200000
+cfi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+cfn=<varaq::latch::HybridLatch<varaq::node::Node, 512>>::peek_words
+calls=1200000 0xccf90 253 
+0xd4a95 27 89379520 10611220 8400000 9 592233 0 9 566233
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/result.rs
+0xd4a9a 2173 1200000
+0xd4a9c 2173 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xd4ce4 3905 1200000 1200000 0 1 0 0 1
+fi=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xd4ce8 194 1200000
+0xd4cf2 194 1200000
+0xd4cf5 194 1200000
+0xd4cf8 194 1200000
+0xd4cfa 194 1200000
+0xd4cff 194 1200000 0 0 1 0 0 1
+0xd4d02 194 1200000
+0xd4d05 503 1200000
+0xd4d07 503 1200000
+0xd4d11 503 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/result.rs
+0xd4d16 2173 1200000
+0xd4d1c 0 1200000
+0xd4d21 0 1200000
+0xd4d26 0 1200000
+0xd4d2c 0 1200000
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+0xd4e9e 0 1200000 1200000 0 1 0 0 1
+0xd4ea5 988 1200000 0 1200000
+0xd4ea9 988 1200000 0 1200000
+0xd4eae 988 1200000
+0xd4eb1 988 1200000 0 1200000
+0xd4eb4 988 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ptr/mod.rs
+0xd4f16 825 1200000 1200000 0 1 0 0 1
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/alloc/src/vec/mod.rs
+0xd4f1d 3054 1200000 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ptr/mod.rs
+0xd4f24 825 1200000
+0xd4f27 825 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/alloc/src/raw_vec/mod.rs
+0xd4fc0 634 1200000 1200000 0 1 0 0 1
+0xd4fc8 634 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/sys/alloc/unix.rs
+0xd4fd3 0 1200000
+fe=/home/user/varaq-rp/crates/varaq/src/tree.rs
+0xd4fd6 830 1200000
+0xd4fd9 830 1200000
+0xd4fe0 830 1200000 1200000
+0xd4fe1 830 1200000 1200000
+0xd4fe3 830 1200000 1200000
+0xd4fe5 830 1200000 1200000
+0xd4fe7 830 1200000 1200000
+0xd4fe9 830 1200000 1200000
+0xd4fea 830 1200000
+0xd4fed 830 1200000 1200000
+
+fl=/home/user/varaq-rp/crates/varaq/src/latch.rs
+fn=<varaq::latch::HybridLatch<varaq::node::Node, 512>>::peek_words
+0xccf90 253 1200000 0 1200000 1 0 0 1
+0xccf91 253 1200000
+0xccf94 253 1200000 0 1200000
+0xccf96 253 1200000 0 1200000
+0xccf97 253 1200000
+0xccf9b 254 1200000
+0xccf9f 254 1200000
+0xccfa3 254 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xccfa5 896 1200000
+0xccfa9 896 1200000
+0xccfac 896 1200000
+0xccfb0 896 1200000
+0xccfb6 896 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/intrinsics/mod.rs
+0xccfba 459 1200000
+0xccfbd 459 1200000
+fe=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xccfd4 0 1200000 0 0 1 0 0 1
+0xccfd7 273 1200000
+0xccfda 273 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/num/uint_macros.rs
+0xccfde 3758 1200000
+0xccfe2 3758 1200000
+0xccfe6 1050 1200000
+0xccfe9 1050 1200000
+0xccfec 1050 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/slice/index.rs
+0xccff2 89 1200000
+0xccff6 89 1200000
+fe=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xccffa 274 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/slice/mod.rs
+0xccffd 2110 1200000
+0xcd000 2110 1200000 0 0 1 0 0 1
+0xcd004 1506 1200000
+0xcd007 1506 1200000
+fe=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xcd00b 277 1200000
+0xcd00e 277 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/slice/mod.rs
+0xcd014 199 1011220
+0xcd017 199 1011220
+0xcd01d 199 1011220
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xcd021 3904 1011220 1011220
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/cmp.rs
+0xcd024 1077 1011220
+0xcd027 1077 1011220
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/iter/adapters/zip.rs
+0xcd02b 304 1011220
+0xcd02e 304 1011220
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xcd034 3904 1011220 1011220 0 0 127250 0 0 122254
+0xcd038 3904 1011220
+fe=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xcd03b 454 1011220
+0xcd03d 454 1011220 0 0 1 0 0 1
+0xcd041 454 1011220
+0xcd044 285 1011220 0 1011220
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/iter/adapters/zip.rs
+0xcd047 304 1011220
+0xcd04b 304 1011220
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xcd051 3904 1011220 1011220 0 0 129294 0 0 124152
+fe=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xcd055 454 1011220
+0xcd057 454 1011220
+0xcd05b 454 1011220
+0xcd05e 285 1011220 0 1011220
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/iter/adapters/zip.rs
+0xcd062 304 1011220
+0xcd066 304 1011220
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xcd06c 3904 1011220 1011220 0 0 106066 0 0 101670
+fe=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xcd070 454 1011220
+0xcd072 454 1011220
+0xcd076 454 1011220
+0xcd079 285 1011220 0 1011220
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/iter/adapters/zip.rs
+0xcd07d 304 1011220 0 0 1 0 0 1
+0xcd081 304 1011220
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xcd087 3904 1011220 1011220 0 0 133357 0 0 125701
+fe=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xcd08b 454 1011220
+0xcd08d 454 1011220
+0xcd091 454 1011220
+0xcd094 285 1011220 0 1011220
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/iter/adapters/zip.rs
+0xcd098 304 1011220
+0xcd09c 304 1011220
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/cmp.rs
+0xcd106 1077 188780 0 0 1 0 0 1
+0xcd109 1077 188780
+0xcd10c 1077 188780
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/iter/adapters/zip.rs
+0xcd110 304 188780
+0xcd113 304 188780
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xcd115 3904 188780 188780 0 0 7983 0 0 7658
+fe=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xcd118 279 188780 0 188780
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/iter/adapters/zip.rs
+0xcd11b 304 188780
+0xcd11f 304 188780
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xcd121 3904 188780 188780 0 0 29717 0 0 29026
+fe=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xcd125 279 188780 0 188780
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/iter/adapters/zip.rs
+0xcd129 304 188780
+0xcd12d 304 188780
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xcd12f 3904 188780 188780 0 0 29508 0 0 28404
+fe=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xcd133 279 188780 0 188780
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/iter/adapters/zip.rs
+0xcd137 304 188780
+0xcd13b 304 188780
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/sync/atomic.rs
+0xcd13d 3904 188780 188780 0 1 29058 0 1 27368
+fe=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xcd141 279 188780 0 188780
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/iter/adapters/zip.rs
+0xcd145 304 188780
+0xcd149 304 188780
+fe=/home/user/varaq-rp/crates/varaq/src/latch.rs
+0xcd17d 0 1200000
+0xcd17f 289 1200000 0 0 1 0 0 1
+0xcd182 289 1200000
+0xcd1f1 264 1200000 0 0 1 0 0 1
+0xcd1f5 264 1200000 1200000
+0xcd1f6 264 1200000 1200000
+0xcd1f8 264 1200000 1200000
+0xcd1f9 264 1200000 1200000
+
+fl=/home/user/varaq-rp/study/read-path/harness/bench/src/bin/layers.rs
+fn=layers::phase_get
+0x564e0 96 2 0 2 1 0 0 1
+0x564e1 96 2
+0x564e4 96 2 0 2
+0x564e6 96 2 0 2
+0x564e8 96 2 0 2
+0x564ea 96 2 0 2
+0x564ec 96 2 0 2
+0x564ed 96 2
+0x564f4 99 2
+0x564f8 99 2 0 2
+0x56500 99 2 0 2 1 0 1 1 0 1
+0x56508 99 2 0 2
+0x56510 99 2 0 2 0 0 1 0 0 1
+0x56518 99 2 0 2
+0x56520 99 2 0 2
+0x56528 99 2 0 2
+0x56530 99 2
+0x56533 99 2 0 2
+0x5653a 99 2 0 2 1 0 0 1
+0x56541 99 2
+0x56544 99 2 0 2
+0x5654c 99 2 0 2 0 0 1 0 0 1
+0x56552 101 2
+0x56556 101 2 0 2
+0x5655d 101 2
+0x565f1 110 2 2 0 1 2 0 1 2
+0x565f9 110 2
+0x56711 114 2
+0x56714 114 2
+0x5671b 114 2 2 0 0 2 0 0 2
+0x5671c 114 2 2
+0x5671e 114 2 2
+0x56720 114 2 2
+0x56722 114 2 2
+0x56724 114 2 2
+0x56725 114 2
+0x56728 114 2 2
+0x56729 103 2 0 2 1 0 0 1
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/cmp.rs
+0x56734 1916 2
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/iter/range.rs
+0x56737 900 2
+0x5673d 0 2 0 2 1 0 0 1
+0x56744 0 2 2
+0x5674c 0 2
+0x56752 0 2 2
+0x56756 0 2
+0x5675d 0 2 2 0 0 2 0 0 2
+0x56766 0 2
+0x5676a 0 2
+0x5676e 0 2 0 2
+0x56775 0 2
+0x56778 0 2 0 2
+0x5677f 0 2 0 0 1 0 0 1
+0x56782 0 2 2
+0x56789 0 2 0 2
+0x5678f 0 2
+0x56796 0 2 0 2
+0x5679d 0 2
+fe=/home/user/varaq-rp/study/read-path/harness/bench/src/bin/layers.rs
+0x567a0 24 2
+0x567a3 24 2
+0x567a7 24 2
+0x567aa 25 2
+0x567ad 25 2
+0x567b1 25 2
+0x567b4 26 2
+0x567b7 26 2
+0x567bb 26 2
+0x567be 106 2 0 0 1 0 0 1
+0x567c1 106 2
+0x567c3 106 2 2
+0x567ca 107 2
+0x567ce 107 2 2
+0x567d5 107 2
+0x567d9 107 2 2
+0x567e0 74 2 2 0 0 1 0 0 1
+0x567e8 74 2
+0x567a0 24 1199998
+0x567a3 24 1199998
+0x567a7 24 1199998
+0x567aa 25 1199998
+0x567ad 25 1199998
+0x567b1 25 1199998
+0x567b4 26 1199998
+0x567b7 26 1199998
+0x567bb 26 1199998
+0x567be 106 1199998
+0x567c1 106 1199998
+0x567c3 106 1199998 1199998
+0x567ca 107 1199998
+0x567ce 107 1199998 1199998
+0x567d5 107 1199998
+0x567d9 107 1199998 1199998
+0x567e0 74 1199998 1199998
+0x567e8 74 1199998
+0x567ea 75 1200000
+0x567ef 75 1200000
+0x567f5 75 1200000
+0x567fc 75 1200000
+0x567ff 75 1200000 0 0 1 0 0 1
+0x56806 75 1200000
+0x56809 75 1200000 1200000 1200000 0 1 0 0 1
+cfi=/home/user/varaq-rp/crates/varaq/src/tree.rs
+cfn=<varaq::tree::Tree>::lookup_into
+calls=1200000 0xd34f0 828 
+0x56809 75 1832811374 346821720 208177476 59 15617190 0 59 6197476
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/result.rs
+0x5680f 1183 1200000 1200000
+0x56816 1183 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/option.rs
+0x5681c 966 1200000 1200000
+0x56823 966 1200000
+fe=/home/user/varaq-rp/study/read-path/harness/bench/src/bin/layers.rs
+0x56829 0 1200000 1200000
+0x56830 108 1200000
+0x56833 108 1200000 1200000
+0x5683b 108 1200000
+0x5683e 108 1200000 0 0 1 0 0 1
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/cmp.rs
+0x56841 1916 1200000
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/iter/range.rs
+0x56844 900 1200000
+0x5684a 900 2
+fe=/home/user/varaq-rp/study/read-path/harness/bench/src/bin/layers.rs
+
+fn=layers::main
+cfn=layers::phase_get
+calls=1 0x564e0 96 
+0x53f36 251 1563414102 298030609 174490381 69 13015121 0 69 5168998
+cfn=layers::phase_get
+calls=1 0x564e0 96 
+0x53fac 255 312597388 59591135 34887143 0 2602077 3 0 1028486 3
+
+fl=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/sys/backtrace.rs
+fn=std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()>
+fi=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs
+cfi=/home/user/varaq-rp/study/read-path/harness/bench/src/bin/layers.rs
+cfn=layers::main
+calls=1 0x51630 178 
+0x4f9b4 250 1876011490 357621744 209377524 69 15617198 3 69 6197484 3
+fe=/rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/sys/backtrace.rs
+
+ob=/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+fl=???
+fn=0x000000000001f530
+cob=/tmp/claude-0/s/479831670595/scratchpad/rp/r4bin2/layers_t4_vg
+cfi=???
+cfn=(below main)
+calls=1 0x2c200 0 
+0x1f59a 0 1876011490 357621744 209377524 69 15617198 3 69 6197484 3
+
+ob=/usr/lib/x86_64-linux-gnu/libc.so.6
+fl=./csu/../csu/libc-start.c
+fn=__libc_start_main@@GLIBC_2.34
+cfi=./csu/../sysdeps/nptl/libc_start_call_main.h
+cfn=(below main)
+calls=1 0x2a150 29 
+0x2a286 360 1876011490 357621744 209377524 69 15617198 3 69 6197484 3
+
+fl=./string/../sysdeps/x86_64/multiarch/memmove-vec-unaligned-erms.S
+fn=__memcpy_avx_unaligned_erms
+0x188d80 255 13
+0x188d84 256 13
+0x188d87 262 13
+0x188d8b 263 13
+0x188db0 305 13
+0x188db3 306 13
+0x188db5 308 13
+0x188db8 309 13
+0x188e00 364 13 13
+0x188e05 365 13 13
+0x188e08 366 13 0 13
+0x188e0b 367 13 0 13
+0x188e10 368 13 13
+
+fl=./csu/../sysdeps/nptl/libc_start_call_main.h
+fn=(below main)
+cob=/tmp/claude-0/s/479831670595/scratchpad/rp/r4bin2/layers_t4_vg
+cfi=???
+cfn=main
+calls=1 0x5ca10 0 
+0x2a1c8 58 1876011490 357621744 209377524 69 15617198 3 69 6197484 3
+
+totals: 1876011490 357621744 209377524 69 15617198 3 69 6197484 3

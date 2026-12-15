@@ -1,0 +1,28 @@
+
+get (phase_get, per op)
+                           prev4              t4
+  instructions           1729.11  1563.34  -9.6%
+  data reads              332.07   298.02 -10.3%
+  L1d misses               15.57    13.01 -16.4%
+  LL misses                 6.57     5.16 -21.4%
+
+full scan, per key (phase_full_scan, per op)
+                           prev4              t4
+  instructions            143.35   141.20  -1.5%
+  data reads               47.59    47.18  -0.9%
+  L1d misses                1.10     1.05  -4.5%
+  LL misses                 1.09     1.04  -4.1%
+
+Range64, per scan (phase_range64, per op)
+                           prev4              t4
+  instructions          20724.44 20423.21  -1.5%
+  data reads             5604.74  5542.70  -1.1%
+  L1d misses              113.92   108.23  -5.0%
+  LL misses                93.08    88.26  -5.2%
+
+insert (phase_load_tree, per op)
+                           prev4              t4
+  instructions           5894.39  5708.24  -3.2%
+  data reads             1276.55  1229.16  -3.7%
+  L1d misses              100.47    98.59  -1.9%
+  LL misses                50.96    48.86  -4.1%

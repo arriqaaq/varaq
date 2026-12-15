@@ -1,0 +1,35 @@
+cgi_t4_get.out: 5.16 DLmr per op over 1,200,000 ops
+
+By category (first match in the inline chain, innermost first):
+      2.27   44.0%  in-node search (child_of, lower_bound)
+      2.10   40.7%  leaf value copy out (read_entry, sink)
+      0.40    7.7%  page-id translation: predict, confirm, hash table, frame checks
+      0.39    7.5%  node header (kind)
+      0.00    0.0%  (smaller rows)
+
+By innermost varaq function (25 largest):
+       1.4   27.4%  varaq/src/latch.rs:word_or_zero
+       1.4   26.5%  varaq/src/latch.rs:pair_at
+       1.1   21.3%  varaq/src/node/reader.rs:wide_at
+       0.5    9.1%  varaq/src/node/reader.rs:peek
+       0.4    7.7%  varaq/src/frame.rs:sample
+       0.4    7.5%  varaq/src/latch.rs:peek_fixed
+       0.0    0.4%  varaq/src/latch.rs:word
+       0.0    0.0%  varaq/src/node/reader.rs:wide_of
+       0.0    0.0%  layers.rs:phase_get
+       0.0    0.0%  layers::phase_get
+       0.0    0.0%  layers.rs:read_one
+       0.0    0.0%  varaq/src/latch.rs:load
+       0.0    0.0%  varaq/src/tree.rs:store_stop
+       0.0    0.0%  varaq/src/tree.rs:read_entry
+       0.0    0.0%  varaq/src/tree.rs:descend
+       0.0    0.0%  varaq/src/tree.rs:descend_trailed
+       0.0    0.0%  varaq/src/latch.rs:optimistic
+       0.0    0.0%  varaq/src/latch.rs:load_words
+       0.0    0.0%  varaq/src/latch.rs:unchanged_since
+       0.0    0.0%  varaq/src/latch.rs:recheck
+       0.0    0.0%  varaq/src/bufmgr/pool.rs:len
+       0.0    0.0%  varaq/src/bufmgr/translate.rs:preferred_frame_of
+       0.0    0.0%  varaq/src/bufmgr/pool.rs:get
+       0.0    0.0%  varaq/src/tree.rs:named_for
+       0.0    0.0%  varaq/src/frame.rs:names
