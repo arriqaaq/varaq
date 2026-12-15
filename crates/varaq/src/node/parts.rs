@@ -104,6 +104,7 @@ impl Node {
             self.set_slot(room.at, slot);
             self.count += 1;
         }
+        self.make_hints();
         (true, room.compact)
     }
     fn lower_bound_parts(&self, head: &[u8], tail: &[u8]) -> (usize, bool) {

@@ -53,6 +53,7 @@ pub fn fields() -> Vec<Field> {
         Field { name: "upper", offset: offsets::UPPER, width: 8 },
         Field { name: "right", offset: offsets::RIGHT, width: 8 },
         Field { name: "gsn", offset: offsets::GSN, width: 8 },
+        Field { name: "hints", offset: offsets::HINTS, width: 4 * crate::node::HINT_COUNT },
         Field { name: "data", offset: offsets::DATA, width: PAGE_SIZE - HEADER_BYTES },
     ]
 }
@@ -95,10 +96,11 @@ pub fn descriptor() -> String {
         crate::node::blob::LOCAL_MOST
     );
     out.push_str("value_page_header = \"no fences, no prefix, upper 0, right 0\"\n");
-    out.push_str(
+    let _ = writeln!(
+        out,
         "blob_page_header = \"no slots, no fences, no prefix, upper the serial (non-zero), right \
-         the index in the run, space_used the bytes held (at most the data area), data_offset 48, \
-         the bytes from offset 48\"\n",
+         the index in the run, space_used the bytes held (at most the data area), data_offset \
+         {HEADER_BYTES}, the bytes from offset {HEADER_BYTES}\"",
     );
     out.push_str("fence_fields = \"offset 0 2, len 2 2\"\n");
     for f in fields() {

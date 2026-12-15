@@ -692,9 +692,7 @@ impl Db {
     fn make_every_log_durable(&self) -> Result<(), Error> {
         self.wal.make_every_log_durable()?;
         if self.durability == Durability::Eventual {
-            for worker in 0..self.workers() {
-                self.harden_covered(WorkerId(worker))?;
-            }
+            self.harden_covered()?;
         }
         Ok(())
     }
@@ -872,7 +870,7 @@ impl Db {
     ) -> Result<(), Error> {
         for _ in 0..RELEASE_BOUND {
             if self.wal.releasable(entry)? {
-                self.wal.mine()?.queue_mut()?.retain(|queued| queued.txn != entry.txn);
+                self.wal.dequeue(entry.txn)?;
                 self.releases.add(1);
                 return Ok(());
             }
@@ -917,7 +915,7 @@ impl Db {
                 self.barrier_txns.add(1);
             }
             if self.wal.releasable(entry)? {
-                self.wal.mine()?.queue_mut()?.retain(|queued| queued.txn != entry.txn);
+                self.wal.dequeue(entry.txn)?;
                 self.releases.add(1);
                 return Ok(());
             }
@@ -994,6 +992,9 @@ impl Db {
         for worker in 0..self.workers() {
             let queued = self.wal.queued_all(worker)?;
             for entry in &queued {
+                if self.still_committing(worker, entry.txn) {
+                    continue;
+                }
                 self.help_ack(WorkerId(worker), entry.txn)?;
             }
             if !queued.is_empty() {
@@ -1002,15 +1003,28 @@ impl Db {
         }
         Ok(())
     }
-    fn harden_covered(&self, worker: WorkerId) -> Result<(), Error> {
-        let _bound = bind(u16::try_from(worker.0).map_err(|_| Error::Corrupt)?);
+    fn still_committing(&self, worker: usize, txn: u64) -> bool {
+        Timestamp::new(txn).is_some_and(|at| self.snapshots.holds(WorkerId(worker), at))
+    }
+    fn harden_covered(&self) -> Result<(), Error> {
         let acked = |on: u16, tag: u64| {
             self.commits.is_acked(WorkerId(usize::from(on)), tag).unwrap_or(false)
         };
-        while let Some(txn) = self.wal.first_covered(acked)? {
-            self.help_ack(worker, txn)?;
+        loop {
+            let mut progressed = false;
+            for worker in 0..self.workers() {
+                let _bound = bind(u16::try_from(worker).map_err(|_| Error::Corrupt)?);
+                while let Some(txn) = self.wal.first_covered(acked)? {
+                    if self.still_committing(worker, txn) {
+                        break;
+                    }
+                    progressed |= self.help_ack(WorkerId(worker), txn)?;
+                }
+            }
+            if !progressed {
+                return Ok(());
+            }
         }
-        Ok(())
     }
     fn help_ack(&self, writer: WorkerId, tag: u64) -> Result<bool, Error> {
         let Some(entry) = self.wal.queued(writer.0, tag)? else { return Ok(false) };
@@ -1255,6 +1269,9 @@ impl Ack<'_> {
         if self.durability == Durability::Eventual {
             match self.db.answer(self.worker, self.tag, &entry, &took) {
                 Ok(true) => {
+                    if self.db.wal.front_durable(self.worker.0) {
+                        let _ = self.db.harden_covered();
+                    }
                     let _ = self.db.collect(self.worker, self.collect);
                     return Ok(());
                 }
@@ -1271,7 +1288,7 @@ impl Ack<'_> {
             Error::InDoubt
         });
         if outcome.is_ok() && self.durability == Durability::Eventual {
-            let _ = self.db.harden_covered(self.worker);
+            let _ = self.db.harden_covered();
         }
         if outcome.is_ok() {
             let _ = self.db.collect(self.worker, self.collect);

@@ -95,6 +95,7 @@ pub struct Tree {
     scheduler: Option<Arc<dyn Scheduler>>,
     translation: crate::bufmgr::Translation,
     inline_seed: core::sync::atomic::AtomicU64,
+    roll_id: u64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Room {
@@ -347,6 +348,10 @@ impl Tree {
             evictions_in_smo: crate::stats::Stat::default(),
             in_smo: crate::stats::Stat::default(),
             inline_seed: core::sync::atomic::AtomicU64::new(0x9E37_79B9_7F4A_7C15),
+            roll_id: {
+                static TREES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+                TREES.fetch_add(1, core::sync::atomic::Ordering::Relaxed)
+            },
             root: HybridLatch::new(ROOTLESS),
             translation: crate::bufmgr::Translation::new(capacity),
         };
@@ -579,6 +584,24 @@ impl Tree {
             Route::Root { version } => self.root.unchanged_since(version),
         }
     }
+    fn promote_roll(&self) -> u64 {
+        const STEP: u64 = 0x9E37_79B9_7F4A_7C15;
+        thread_local! {
+            static ROLL : core::cell::Cell < (u64, u64) > = const {
+            core::cell::Cell::new((0, 0)) };
+        }
+        ROLL.with(|cell| {
+            let (tree, at) = cell.get();
+            let at = if tree == self.roll_id {
+                at
+            } else {
+                self.inline_seed.fetch_add(STEP, core::sync::atomic::Ordering::Relaxed)
+            };
+            let next = at.wrapping_add(STEP);
+            cell.set((self.roll_id, next));
+            next
+        })
+    }
     fn maybe_promote(&self, page: PageId, from: u32) {
         #[allow(clippy::cast_possible_truncation)]
         let frames = self.pool.len() as u32;
@@ -587,9 +610,7 @@ impl Tree {
             return;
         }
         let Some(target) = self.pool.slot(preferred) else { return };
-        let roll = self
-            .inline_seed
-            .fetch_add(0x9E37_79B9_7F4A_7C15, core::sync::atomic::Ordering::Relaxed);
+        let roll = self.promote_roll();
         if !crate::bufmgr::translate::mix(roll).is_multiple_of(PROMOTE_ODDS) {
             return;
         }
@@ -598,9 +619,7 @@ impl Tree {
             && let Some(resident) = target.frame.page_id()
             && crate::bufmgr::preferred_frame(resident, frames) == preferred
         {
-            let again = self
-                .inline_seed
-                .fetch_add(0x9E37_79B9_7F4A_7C15, core::sync::atomic::Ordering::Relaxed);
+            let again = self.promote_roll();
             if !crate::bufmgr::translate::mix(again).is_multiple_of(DISPLACE_ODDS) {
                 return;
             }

@@ -94,3 +94,10 @@ impl Wal {
     }
 }
 pub type Queue = VecDeque<Precommitted>;
+pub(crate) fn queued_at(queue: &Queue, txn: u64) -> Option<usize> {
+    let at = queue.partition_point(|e| e.txn < txn);
+    if queue.get(at).is_some_and(|e| e.txn == txn) {
+        return Some(at);
+    }
+    queue.iter().position(|e| e.txn == txn)
+}

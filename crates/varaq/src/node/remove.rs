@@ -12,6 +12,7 @@ impl Node {
             self.set_slot(j, next);
         }
         self.count -= 1;
+        self.make_hints();
         true
     }
     pub fn remove(&mut self, key: &[u8]) -> bool {

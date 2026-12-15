@@ -93,8 +93,7 @@ pub fn crc32c_lanes(crc: u32, bytes: &[u8]) -> u32 {
         u64::from_le_bytes(b)
     };
     let mut reg = !crc;
-    let (blocks, _) = bytes[..whole].as_chunks::<BLOCK>();
-    for block in blocks {
+    for block in bytes[..whole].as_chunks::<BLOCK>().0 {
         let (l0, rest) = block.split_at(LANE);
         let (l1, rest) = rest.split_at(LANE);
         let (l2, l3) = rest.split_at(LANE);

@@ -26,6 +26,13 @@ impl<const W: usize> Through<'_, '_, W> {
             Self::Shared(g) => g.read_pair(at),
         }
     }
+    fn word(&self, w: usize) -> Optimistic<u64> {
+        match self {
+            Self::Optimistic(g) => g.word_at(w),
+            Self::Held(g) => g.word_at(w).ok_or(Unwind),
+            Self::Shared(g) => g.word_at(w),
+        }
+    }
     fn read_bytes_unvalidated<const N: usize>(&self, at: usize) -> Optimistic<[u8; N]> {
         match self {
             Self::Optimistic(g) => g.read_bytes_unvalidated::<N>(at),
@@ -115,10 +122,25 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
         Ok(u64::from_le_bytes(self.guard.read_bytes_unvalidated::<8>(offsets::RIGHT)?))
     }
     pub fn covers(&self, key: &[u8]) -> Optimistic<bool> {
-        let (lo_at, lo_len) = self.fence(offsets::LOWER_FENCE)?;
-        let lower_below = lo_len != 0 && self.cmp_bytes(lo_at, lo_len, key)? == Ordering::Less;
-        let (hi_at, hi_len) = self.fence(offsets::UPPER_FENCE)?;
-        let at_or_below = hi_len != 0 && self.cmp_bytes(hi_at, hi_len, key)? != Ordering::Less;
+        const {
+            assert!(
+                offsets::LOWER_FENCE.is_multiple_of(8)
+                    && offsets::UPPER_FENCE == offsets::LOWER_FENCE + 4
+            );
+        };
+        let fences = self.guard.word(offsets::LOWER_FENCE / 8)?;
+        let field = |shift: u32| ((fences >> shift) & 0xFFFF) as usize;
+        let (lo_at, lo_len, hi_at, hi_len) = (field(0), field(16), field(32), field(48));
+        if lo_at < HEADER_BYTES
+            || lo_at + lo_len > W * 8
+            || hi_at < HEADER_BYTES
+            || hi_at + hi_len > W * 8
+        {
+            return Err(Unwind);
+        }
+        let wide = wide_of(key);
+        let lower_below = lo_len != 0 && self.cmp_key(lo_at, lo_len, key, wide)? == Ordering::Less;
+        let at_or_below = hi_len != 0 && self.cmp_key(hi_at, hi_len, key, wide)? != Ordering::Less;
         Ok(crate::calc::covers_by(lo_len == 0, lower_below, hi_len == 0, at_or_below))
     }
     pub fn covers_from_start(&self, key: &[u8]) -> Optimistic<(bool, bool)> {
@@ -163,6 +185,7 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
         self.guard.peek(offsets::DATA + from * SLOT_BYTES, out.as_mut_slice())
     }
     pub fn lower_bound(&self, key: &[u8]) -> Optimistic<(usize, bool)> {
+        use crate::node::slot_layout::HEAD;
         let n = self.len()?;
         if n * SLOT_BYTES + HEADER_BYTES > W * 8 {
             return Err(Unwind);
@@ -178,18 +201,62 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
         let suffix = &key[p..];
         let head = crate::node::head_of(suffix);
         let wide = wide_of(suffix);
-        crate::calc::lower_bound_by(n, |mid| {
-            let (at, key_len, _, slot_head, _) = self.slot(mid)?;
+        let (lo, hi) = self.hinted_range(n, head)?;
+        const {
+            assert!(
+                (offsets::DATA + HEAD.0).is_multiple_of(4)
+                    && SLOT_BYTES.is_multiple_of(4)
+                    && HEAD.1 == 4
+            );
+        };
+        let width = hi.checked_sub(lo).ok_or(Unwind)?;
+        let (at, found) = crate::calc::lower_bound_by(width, |off| {
+            let mid = lo + off;
+            let head_at = offsets::DATA + mid * SLOT_BYTES + HEAD.0;
+            #[allow(clippy::cast_possible_truncation)]
+            let slot_head = (self.guard.word(head_at / 8)? >> ((head_at % 8) * 8)) as u32;
             Ok(match slot_head.cmp(&head) {
-                Ordering::Equal => self.cmp_key(at, key_len, suffix, wide)?,
+                Ordering::Equal => {
+                    let (at, key_len, _, _, _) = self.slot(mid)?;
+                    self.cmp_key(at, key_len, suffix, wide)?
+                }
                 other => other,
             })
-        })
+        })?;
+        Ok((lo + at, found))
+    }
+    fn hinted_range(&self, n: usize, head: u32) -> Optimistic<(usize, usize)> {
+        use crate::node::HINT_COUNT;
+        if n <= 2 * HINT_COUNT {
+            return Ok((0, n));
+        }
+        const { assert!(offsets::HINTS.is_multiple_of(8) && HINT_COUNT.is_multiple_of(2)) };
+        let mut hints = [0_u32; HINT_COUNT];
+        for w in 0..HINT_COUNT / 2 {
+            let word = self.guard.word(offsets::HINTS / 8 + w)?;
+            #[allow(clippy::cast_possible_truncation)]
+            {
+                hints[2 * w] = word as u32;
+                hints[2 * w + 1] = (word >> 32) as u32;
+            }
+        }
+        let pos = hints.iter().position(|&h| h >= head).unwrap_or(HINT_COUNT);
+        let pos2 = hints[pos..].iter().position(|&h| h != head).map_or(HINT_COUNT, |d| pos + d);
+        let dist = n / (HINT_COUNT + 1);
+        let hi = if pos2 < HINT_COUNT { (pos2 + 1) * dist } else { n };
+        Ok((pos * dist, hi))
     }
     fn cmp_key(&self, at: usize, len: usize, needle: &[u8], wide: u128) -> Optimistic<Ordering> {
-        match cmp_wide(self.key_wide(at, len)?, len, wide, needle.len()) {
-            Some(order) => Ok(order),
-            None => self.cmp_bytes(at + WIDE, len - WIDE, &needle[WIDE..]),
+        if let Some(order) = cmp_wide(self.key_wide(at, len)?, len, wide, needle.len()) {
+            return Ok(order);
+        }
+        let (mut at, mut len, mut needle) = (at + WIDE, len - WIDE, &needle[WIDE..]);
+        loop {
+            let next = self.key_wide(at, len)?;
+            if let Some(order) = cmp_wide(next, len, wide_of(needle), needle.len()) {
+                return Ok(order);
+            }
+            (at, len, needle) = (at + WIDE, len - WIDE, &needle[WIDE..]);
         }
     }
     pub fn key_of(&self, i: usize) -> Optimistic<Vec<u8>> {
