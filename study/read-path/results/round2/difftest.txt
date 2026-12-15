@@ -1,0 +1,61 @@
+# difftest (harness/bench/src/bin/difftest.rs) on the round-2 build (t2: NAMED bit and latch line on): <seed> 100000 ops per phase, pool 256
+$ difftest 1 100000 256
+single: seed=1 ops=100000 pool=256 keys=32207 checks=350708 OK
+concurrent: seed=1 ops/thread=100000 pool=256 keys/thread=[32352, 32267, 32440, 32436] OK
+$ difftest 2 100000 256
+single: seed=2 ops=100000 pool=256 keys=32670 checks=359883 OK
+concurrent: seed=2 ops/thread=100000 pool=256 keys/thread=[32221, 32201, 32134, 32745] OK
+$ difftest 3 100000 256
+single: seed=3 ops=100000 pool=256 keys=32440 checks=352058 OK
+concurrent: seed=3 ops/thread=100000 pool=256 keys/thread=[32230, 32486, 32684, 32428] OK
+$ difftest 4 100000 256
+single: seed=4 ops=100000 pool=256 keys=32168 checks=354666 OK
+concurrent: seed=4 ops/thread=100000 pool=256 keys/thread=[32348, 32154, 32545, 32332] OK
+$ difftest 5 100000 256
+single: seed=5 ops=100000 pool=256 keys=32159 checks=354150 OK
+concurrent: seed=5 ops/thread=100000 pool=256 keys/thread=[32335, 32394, 32426, 32284] OK
+$ difftest 6 100000 256
+single: seed=6 ops=100000 pool=256 keys=32313 checks=360636 OK
+concurrent: seed=6 ops/thread=100000 pool=256 keys/thread=[32387, 32348, 32443, 32440] OK
+$ difftest 7 100000 256
+single: seed=7 ops=100000 pool=256 keys=32380 checks=352146 OK
+concurrent: seed=7 ops/thread=100000 pool=256 keys/thread=[32320, 32435, 32615, 32372] OK
+$ difftest 8 100000 256
+single: seed=8 ops=100000 pool=256 keys=32492 checks=362130 OK
+concurrent: seed=8 ops/thread=100000 pool=256 keys/thread=[32226, 32405, 32217, 32270] OK
+$ difftest 9 100000 256
+single: seed=9 ops=100000 pool=256 keys=32581 checks=355616 OK
+concurrent: seed=9 ops/thread=100000 pool=256 keys/thread=[32269, 32284, 32652, 32678] OK
+$ difftest 10 100000 256
+single: seed=10 ops=100000 pool=256 keys=32158 checks=358216 OK
+concurrent: seed=10 ops/thread=100000 pool=256 keys/thread=[32152, 32355, 32403, 32245] OK
+$ difftest 11 100000 256
+single: seed=11 ops=100000 pool=256 keys=32233 checks=360535 OK
+concurrent: seed=11 ops/thread=100000 pool=256 keys/thread=[32422, 32247, 32263, 32538] OK
+$ difftest 12 100000 256
+single: seed=12 ops=100000 pool=256 keys=32722 checks=353617 OK
+concurrent: seed=12 ops/thread=100000 pool=256 keys/thread=[32486, 32322, 32337, 32411] OK
+$ difftest 13 100000 256
+single: seed=13 ops=100000 pool=256 keys=32372 checks=357659 OK
+concurrent: seed=13 ops/thread=100000 pool=256 keys/thread=[32262, 32227, 32489, 32439] OK
+$ difftest 14 100000 256
+single: seed=14 ops=100000 pool=256 keys=32249 checks=355012 OK
+concurrent: seed=14 ops/thread=100000 pool=256 keys/thread=[32242, 32547, 32265, 32574] OK
+$ difftest 15 100000 256
+single: seed=15 ops=100000 pool=256 keys=32450 checks=359474 OK
+concurrent: seed=15 ops/thread=100000 pool=256 keys/thread=[32554, 32430, 32536, 32347] OK
+$ difftest 16 100000 256
+single: seed=16 ops=100000 pool=256 keys=32291 checks=350676 OK
+concurrent: seed=16 ops/thread=100000 pool=256 keys/thread=[32322, 32615, 32350, 32378] OK
+$ difftest 17 100000 256
+single: seed=17 ops=100000 pool=256 keys=32372 checks=353848 OK
+concurrent: seed=17 ops/thread=100000 pool=256 keys/thread=[32453, 32416, 32283, 32375] OK
+$ difftest 18 100000 256
+single: seed=18 ops=100000 pool=256 keys=32400 checks=352241 OK
+concurrent: seed=18 ops/thread=100000 pool=256 keys/thread=[32307, 32374, 32273, 32381] OK
+$ difftest 19 100000 256
+single: seed=19 ops=100000 pool=256 keys=32354 checks=354772 OK
+concurrent: seed=19 ops/thread=100000 pool=256 keys/thread=[32266, 32416, 32428, 32334] OK
+$ difftest 20 100000 256
+single: seed=20 ops=100000 pool=256 keys=32497 checks=351841 OK
+concurrent: seed=20 ops/thread=100000 pool=256 keys/thread=[32218, 32389, 32508, 32433] OK

@@ -52,7 +52,11 @@ cut as time. Gets keep little of theirs: they are now bound by cache misses, and
 vmcache does not have are in page-id translation (the hash bucket and the frame), which these
 fixes leave in place. [Not done](#not-done) has the change that would remove them.
 
-Correctness checks (details in [Correctness](#correctness)):
+[Round 2](#round-2-translation-without-the-table-probe) then removes the hash-table probe from
+each level of a descent, and moves the page latch's version onto the frame's cache line: a get
+drops to 2,170 instructions, with 17% fewer simulated L1d misses and 11% fewer LL misses.
+
+Correctness checks (details in [Correctness](#correctness-round-1)):
 - three exhaustive unit tests;
 - a differential test against `BTreeMap` that exercises both scan paths;
 - Tahqiq: the final code on the four configs that drive eviction, contention and I/O errors (200
@@ -303,7 +307,83 @@ supported), so IPC and real miss counts could not be checked here.
   for pages from storage.
 - **Fix 3 keeps the table probe.** It removes the second pass, not the protocol.
 
-## Correctness
+## Round 2: translation without the table probe
+
+The first round left gets bound by translation's misses (see [Wall clock](#wall-clock)). At each
+level a get read four separate lines before searching the page:
+1. the hash bucket;
+2. the frame's state word and page id;
+3. the page latch's version word;
+4. the page header.
+
+vmcache reads one state word, which is also its latch, and then the page. Two changes close most
+of that, each with its own switch.
+
+| switch | change |
+|---|---|
+| `rp_off_named` | 6. A `NAMED` bit in the frame word lets a reader skip the hash-table probe |
+| `rp_off_latchline` | 7. The page latch's version word moves onto the frame's cache line |
+
+**6. `NAMED` (frame.rs, bufmgr/translate.rs, bufmgr/pool.rs, tree.rs `named_for`).**
+
+The invariant: while a frame's word has `NAMED` set, the tree's translation table maps the
+frame's page id to that frame.
+- Every table insert and remove now takes a `Names` (the pool) and calls it under the bucket
+  latch: `named` after a mapping is made, `unnamed` before one is dropped or moved away. The
+  compiler found all five writers (`allocate_as`, `name_loaded`, `promote_into`, `demote`, the
+  evictor's `forget`), since each must now pass the pool.
+- The bit is set only on a readable frame that holds the page.
+- It is cleared only for the page the frame holds, and the clear moves the frame version on. So
+  it can't be cleared and set again inside one sample-and-recheck window.
+- Freeing a frame drops the bit; cool and warm keep it.
+
+A reader that samples `NAMED` in a readable word, finds its page id, and rechecks the word
+unchanged after sampling the page latch, knows the table named that frame the whole time. It
+skips the probe on the preferred frame, and skips the second lookup on any other frame. The frame
+`name_loaded` can leave loaded but unnamed (a duplicate) never has the bit, so readers of it still
+probe the table: that is the case the probe exists for.
+
+Each `Tree` owns its pool and table, so a frame's bit always refers to its own table. The parent
+hint (`bufmgr/parent.rs`) reads the frame version: a clear makes a recorded hint stale, which
+falls back as before.
+
+**7. Latch line (latch.rs `repr(C)`, pool.rs `Slot` `repr(C, align(64))`).**
+
+Without `repr(C)`, rustc put `HybridLatch`'s version after its 4 KiB of words, at slot byte 4152,
+on a line of its own. With it, the version is slot byte 56, on the line of the frame word and page
+id, and the page starts on a line boundary at byte 64. `pool.rs`
+`latch_version_shares_the_frame_line` asserts this layout.
+
+Callgrind per get (`results/round2/`). `prev` has both switches off; it is 29 instructions under
+`final` because `Sample::state` now masks two bits, so the compiler drops its panic branch.
+
+| per get | prev | `NAMED` only | latch line only | both | vmcache |
+|---|---:|---:|---:|---:|---:|
+| instructions | 2,351.7 | 2,148.6 | 2,357.7 | **2,169.6** (−7.7%) | 856.4 |
+| L1d misses | 18.84 | 17.60 | 16.85 | **15.62** (−17%) | 13.12 |
+| LL misses | 7.44 | 7.43 | 6.64 | **6.64** (−11%) | 6.01 |
+
+Inserts lose about 190 instructions. Scans barely move, since they translate once per leaf.
+
+Translation is now 225 instructions per get, down from 431. Its misses are now 4.16 L1d and 1.31
+LL, against vmcache's 1.49 and 0.02. Most of what is left is reading the frame word and page id
+(`frame.rs:sample`, 2.8 L1d and 0.8 LL per get).
+
+Correctness of round 2:
+- unit tests for the bit's rules (`frame.rs` `named_mark_follows_its_rules`) and for when the
+  table calls `Names`, checked to be under the held bucket latch (`translate.rs`
+  `names_are_told_inside_each_change`);
+- the differential test, seeds 1–20 at a 256-frame pool, all OK (`results/round2/difftest.txt`);
+- a counting build of seed 1 (`results/round2/difftest_coverage.txt`):
+  - 1.24M probes skipped on preferred frames, and 1.03M second lookups skipped;
+  - 539K bits set;
+  - 12,520 cleared, exactly the 6,309 promotions plus the 6,211 demotions (an eviction frees
+    the frame, dropping the bit, before the table forgets the page);
+  - 2 readers who saw the bit then failed their recheck;
+- Tahqiq on stress-evict, stress-contended, stress-large and io-error-evict, 50 runs each: 200 of
+  200 valid (`results/round2/tahqiq.txt`).
+
+## Correctness (round 1)
 
 - **Unit tests** (`cargo test -p varaq --release --lib`: 3 passed):
   - `latch.rs` `words_into_copies_the_words_in_place` checks that the snapshot's copy fills
@@ -351,6 +431,13 @@ BIN=/tmp/rp KIND=vg scripts/build_ab.sh final no_innerfence=rp_off_innerfence \
   no_leaffence=rp_off_leaffence no_onecheck=rp_off_onecheck no_search=rp_off_search \
   no_snapshot=rp_off_snapshot \
   none=rp_off_innerfence,rp_off_leaffence,rp_off_onecheck,rp_off_search,rp_off_snapshot
+```
+
+Round 2's builds:
+
+```bash
+BIN=/tmp/rp KIND=vg scripts/build_ab.sh t2 no_named=rp_off_named no_latchline=rp_off_latchline \
+  prev=rp_off_named,rp_off_latchline
 ```
 
 ```bash
@@ -413,13 +500,13 @@ vmcache's run (`results/callgrind/cgi_vmcache_get.*`) toggles on `phase_get` in
   simulated misses by category (`misses_*`), vmcache's included.
 - `results/wallclock/`: every round's output, and the summary.
 - `results/tahqiq/`: per-config results.
+- `results/round2/`: round 2's A/B runs and summary, the get's attribution and misses, the
+  difftest (seeds 1–20) and its coverage counts, and Tahqiq.
 - `results/difftest.txt`.
 
 ## Not done
 
-- **Translation without the table probe**, which would close most of the 517-against-185
-  instruction gap, and take the hash-bucket read off each level's dependent path (see
-  [Wall clock](#wall-clock)).
+- **Translation without the table probe**: done in [Round 2](#round-2-translation-without-the-table-probe).
   It needs a "named" bit in the frame state, set and cleared under the frame's state word when
   the table names or unnames the frame. That is a buffer-manager protocol change, and its
   Veil model would need the same change.

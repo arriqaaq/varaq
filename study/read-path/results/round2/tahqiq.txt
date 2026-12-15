@@ -1,0 +1,6 @@
+Tahqiq (configs/varaq-*.toml) on the round-2 build (driver built from this commit's crates/varaq), 50 runs per config:
+  varaq-stress-evict              50 runs   50 as expected     52423 ops invoked  validity ['valid']  expected ['valid']
+  varaq-stress-contended          50 runs   50 as expected     26239 ops invoked  validity ['valid']  expected ['valid']
+  varaq-stress-large              50 runs   50 as expected     22760 ops invoked  validity ['valid']  expected ['valid']
+  varaq-io-error-evict            50 runs   50 as expected    128316 ops invoked  validity ['valid']  expected ['valid']
+  total: 200 runs, 200 as expected

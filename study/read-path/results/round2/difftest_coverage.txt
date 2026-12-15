@@ -1,0 +1,9 @@
+# Counting build of the same source (temporary counters, not committed), difftest 1 100000 256:
+COVER fast hit: 1238696
+COVER nonpref skip relookup: 1026832
+COVER set_named: 538554
+COVER clear_named: 12520
+COVER promote: 6309
+COVER demote: 6211
+COVER forget: 525528
+COVER named recheck failed: 2

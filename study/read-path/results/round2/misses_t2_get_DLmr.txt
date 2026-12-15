@@ -1,0 +1,34 @@
+cgi_t2_get.out: 6.64 DLmr per op over 1,200,000 ops
+
+By category (first match in the inline chain, innermost first):
+      4.74   71.4%  in-node search (child_of, lower_bound)
+      1.31   19.7%  page-id translation: predict, confirm, hash table, frame checks
+      0.59    9.0%  node header (kind)
+      0.00    0.0%  (smaller rows)
+
+By innermost varaq function (25 largest):
+       1.7   25.0%  word<512>
+       1.5   22.1%  read_pair<512>
+       1.1   16.8%  varaq/src/node/reader.rs:bytes_equal
+       0.8   12.4%  varaq/src/frame.rs:sample
+       0.6    9.0%  read_bytes_unvalidated<512, 1>
+       0.4    5.5%  peek<512>
+       0.4    5.4%  varaq/src/latch.rs:load
+       0.1    1.9%  varaq/src/node/reader.rs:key_wide
+       0.1    1.8%  varaq/src/bufmgr/translate.rs:lookup_hashed
+       0.0    0.0%  varaq/src/node/reader.rs:wide_of
+       0.0    0.0%  varaq/src/latch.rs:load_words_held
+       0.0    0.0%  varaq/src/tree.rs:promote_roll
+       0.0    0.0%  layers.rs:phase_get
+       0.0    0.0%  varaq/src/latch.rs:exclusive
+       0.0    0.0%  varaq/src/tree.rs:promote_into
+       0.0    0.0%  varaq/src/bufmgr/pool.rs:note_move
+       0.0    0.0%  layers::phase_get
+       0.0    0.0%  layers.rs:read_one
+       0.0    0.0%  varaq/src/tree.rs:retry
+       0.0    0.0%  varaq/src/bufmgr/pool.rs:forget_logged
+       0.0    0.0%  varaq/src/bufmgr/pool.rs:carry_floor
+       0.0    0.0%  varaq/src/frame.rs:take_over
+       0.0    0.0%  varaq/src/frame.rs:written_by
+       0.0    0.0%  varaq/src/frame.rs:arrive
+       0.0    0.0%  varaq/src/frame.rs:transition
