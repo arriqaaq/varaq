@@ -1,0 +1,2 @@
+# Third-party code kept verbatim or with recorded patches; not this project's source.
+integrations/gluesql/vendor/** linguist-vendored

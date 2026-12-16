@@ -9,6 +9,7 @@ publish = false
 
 # Its own workspace, as integrations/tahqiq is: GlueSQL's dependencies stay out of Varaq's lock file.
 [workspace]
+exclude = ["vendor"]
 
 [dependencies]
 varaq = { path = "../../crates/varaq" }
@@ -19,3 +20,7 @@ uuid = { version = "1.11", features = ["v7"] }
 
 [dev-dependencies]
 test-suite = { package = "gluesql-test-suite", version = "0.21.0" }
+
+# GlueSQL's core, kept here so it can carry changes GlueSQL has not released: see vendor/README.md.
+[patch.crates-io]
+gluesql-core = { path = "vendor/gluesql-core" }

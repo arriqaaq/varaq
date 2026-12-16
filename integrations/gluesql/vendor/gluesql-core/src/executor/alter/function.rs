@@ -1,0 +1,46 @@
+use {
+    super::AlterError,
+    crate::{
+        ast::{Expr, OperateFunctionArg},
+        data::CustomFunction,
+        result::Result,
+        store::{GStore, GStoreMut},
+    },
+};
+
+pub fn insert_function<T: GStore + GStoreMut>(
+    storage: &mut T,
+    func_name: &str,
+    args: &[OperateFunctionArg],
+    or_replace: bool,
+    body: &Expr,
+) -> Result<()> {
+    if storage.fetch_function(func_name)?.is_none() || or_replace {
+        storage.delete_function(func_name)?;
+        storage.insert_function(CustomFunction {
+            func_name: func_name.to_owned(),
+            args: args.to_owned(),
+            body: body.to_owned(),
+        })?;
+        Ok(())
+    } else {
+        Err(AlterError::FunctionAlreadyExists(func_name.to_owned()).into())
+    }
+}
+
+pub fn delete_function<T: GStore + GStoreMut>(
+    storage: &mut T,
+    func_names: &[String],
+    if_exists: bool,
+) -> Result<()> {
+    for func_name in func_names {
+        let function = storage.fetch_function(func_name)?;
+
+        if !if_exists {
+            function.ok_or_else(|| AlterError::FunctionNotFound(func_name.to_owned()))?;
+        }
+
+        storage.delete_function(func_name)?;
+    }
+    Ok(())
+}

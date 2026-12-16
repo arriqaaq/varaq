@@ -1,0 +1,59 @@
+use {
+    super::RowIter,
+    crate::{
+        ast::{IndexOperator, OrderByExpr},
+        data::Value,
+        result::{Error, Result},
+    },
+    serde::Serialize,
+    std::fmt::Debug,
+    thiserror::Error as ThisError,
+};
+
+#[derive(ThisError, Serialize, Debug, PartialEq, Eq)]
+pub enum IndexError {
+    #[error("table not found: {0}")]
+    TableNotFound(String),
+
+    #[error("index name already exists: {0}")]
+    IndexNameAlreadyExists(String),
+
+    #[error("index name does not exist: {0}")]
+    IndexNameDoesNotExist(String),
+
+    #[error("conflict - scan failed - index value")]
+    ConflictOnEmptyIndexValueScan,
+}
+
+pub trait Index {
+    fn scan_indexed_data<'a>(
+        &'a self,
+        _table_name: &str,
+        _index_name: &str,
+        _asc: Option<bool>,
+        _cmp_value: Option<(&IndexOperator, Value)>,
+    ) -> Result<RowIter<'a>> {
+        Err(Error::StorageMsg(
+            "[Storage] Index::scan_indexed_data is not supported".to_owned(),
+        ))
+    }
+}
+
+pub trait IndexMut {
+    fn create_index(
+        &mut self,
+        _table_name: &str,
+        _index_name: &str,
+        _column: &OrderByExpr,
+    ) -> Result<()> {
+        let msg = "[Storage] Index::create_index is not supported".to_owned();
+
+        Err(Error::StorageMsg(msg))
+    }
+
+    fn drop_index(&mut self, _table_name: &str, _index_name: &str) -> Result<()> {
+        let msg = "[Storage] Index::drop_index is not supported".to_owned();
+
+        Err(Error::StorageMsg(msg))
+    }
+}

@@ -23,6 +23,10 @@ gluesql-core-020 = { package = "gluesql-core", version = "=0.20.0" }
 sled = "0.34"
 rand = { version = "0.8", features = ["small_rng"] }
 
+# The GlueSQL core varaq-gluesql builds on, for every 0.21 storage here: see ../gluesql/vendor/README.md.
+[patch.crates-io]
+gluesql-core = { path = "../gluesql/vendor/gluesql-core" }
+
 [dev-dependencies]
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
 
