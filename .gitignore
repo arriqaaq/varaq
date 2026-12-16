@@ -2,3 +2,5 @@
 /crates/web/pkg
 /integrations/tahqiq/target
 /integrations/tahqiq/Cargo.lock
+/integrations/gluesql/target
+/integrations/gluesql/Cargo.lock

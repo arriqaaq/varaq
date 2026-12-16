@@ -1,0 +1,21 @@
+[package]
+name = "varaq-gluesql"
+description = "SQL over Varaq: a GlueSQL storage that keeps tables, indexes and transactions in one Varaq store"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.95"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace, as integrations/tahqiq is: GlueSQL's dependencies stay out of Varaq's lock file.
+[workspace]
+
+[dependencies]
+varaq = { path = "../../crates/varaq" }
+gluesql-core = "0.21.0"
+bincode = "1.3.3"
+thiserror = "2"
+uuid = { version = "1.11", features = ["v7"] }
+
+[dev-dependencies]
+test-suite = { package = "gluesql-test-suite", version = "0.21.0" }
