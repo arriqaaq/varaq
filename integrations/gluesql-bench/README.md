@@ -18,8 +18,14 @@ cargo run --release --bin tpcc -- --engines varaq-memory --seconds 5 --profile o
 
 `tpcc` flags: `--engines` (comma-separated; all by default), `--scale` (`tiny`, `small`, `spec`),
 `--warehouses`, `--threads` (terminals; only SQLite's WAL engines and Varaq take more than one),
-`--seconds`, `--pool-pages` (Varaq's buffer pool), `--seed`, `--profile on` (time spent per
-statement verb, one terminal).
+`--seconds`, `--seed`, `--profile on` (time spent per statement verb, one terminal), and for
+Varaq: `--pool-pages` (its buffer pool, 4 KiB pages; 65,536 by default), `--workers` (as many as
+terminals by default) and `--checkpointer on|off` (whether a store on files writes pages back
+from a thread of its own; on by default). Each run prints the Varaq setup it used.
+
+Every GlueSQL 0.21 storage here runs on the vendored GlueSQL core, whose `UPDATE` and `DELETE`
+read by primary key or index ([`../gluesql/vendor/README.md`](../gluesql/vendor/README.md));
+`gluesql-sled` runs on GlueSQL 0.20, which scans for them.
 
 Engines: `sqlite-memory`, `sqlite-wal-full` and `sqlite-wal-normal` are SQLite through rusqlite;
 `gluesql-memory`, `gluesql-sqlite-memory`, `gluesql-sqlite-file`, `gluesql-redb` and

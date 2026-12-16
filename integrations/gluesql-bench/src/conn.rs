@@ -271,30 +271,36 @@ impl Conn for NativeSqlite {
     }
 }
 
-pub fn varaq_options(
-    workers: usize,
-    pool_pages: usize,
-    durability: Durability,
-    isolation: Isolation,
-) -> Options {
+/// Each worker's share of the log in the stores these benchmarks make.
+pub const LOG_RING_BYTES: usize = 64 << 20;
+
+/// How a Varaq store is set up for a run.
+#[derive(Clone, Copy, Debug)]
+pub struct VaraqConfig {
+    pub workers: usize,
+    pub pool_pages: usize,
+    pub checkpointer: bool,
+}
+
+pub fn varaq_options(config: VaraqConfig, durability: Durability, isolation: Isolation) -> Options {
     Options {
-        workers,
-        pool_pages,
-        log_ring_bytes: 64 << 20,
+        workers: config.workers,
+        pool_pages: config.pool_pages,
+        log_ring_bytes: LOG_RING_BYTES,
         isolation,
         durability,
         busy_timeout: Duration::from_secs(5),
+        checkpointer: config.checkpointer,
     }
 }
 
 pub fn varaq(
     dir: Option<&Path>,
-    workers: usize,
-    pool_pages: usize,
+    config: VaraqConfig,
     durability: Durability,
     isolation: Isolation,
 ) -> Database {
-    let options = varaq_options(workers, pool_pages, durability, isolation);
+    let options = varaq_options(config, durability, isolation);
     match dir {
         Some(dir) => Database::open(dir, options),
         None => Database::in_memory(options),

@@ -11,8 +11,10 @@
 //!   item, not one join, because GlueSQL plans the join with a scan.
 //! - There is no keying or think time: terminals submit their next transaction at once, so the
 //!   result is throughput, not a TPC-C-compliant tpmC.
-//! - The scale can be shrunk ([`Scale::TINY`]) so that engines that scan a table for every
-//!   `UPDATE` can finish a run.
+//! - The scale can be shrunk ([`Scale::TINY`]) so that engines that scan where others look up
+//!   can finish a run: released GlueSQL scans for every `UPDATE` and `DELETE` (GlueSQL 0.20 for
+//!   sled still does; the 0.21 core here does not), and storages without secondary indexes scan
+//!   for every lookup by a non-key column.
 
 use {
     crate::conn::{Conn, Failure, Outcome, Rows},

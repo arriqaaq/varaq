@@ -13,7 +13,7 @@ use {
     },
     varaq_gluesql::{Durability, Isolation},
     varaq_gluesql_bench::{
-        conn::{Conn, Glue20Sled, Glue21, NativeSqlite, Timed, varaq},
+        conn::{Conn, Glue20Sled, Glue21, LOG_RING_BYTES, NativeSqlite, Timed, VaraqConfig, varaq},
         scratch,
         tpcc::{self, Kind, Scale, Stats, Terminal},
     },
@@ -46,8 +46,21 @@ struct Args {
     threads: usize,
     seconds: u64,
     pool_pages: usize,
+    /// Varaq's workers; as many as there are terminals unless given.
+    workers: Option<usize>,
+    checkpointer: bool,
     seed: u64,
     profile: bool,
+}
+
+impl Args {
+    fn varaq(&self) -> VaraqConfig {
+        VaraqConfig {
+            workers: self.workers.unwrap_or(self.threads).max(1),
+            pool_pages: self.pool_pages,
+            checkpointer: self.checkpointer,
+        }
+    }
 }
 
 fn args() -> Args {
@@ -57,6 +70,8 @@ fn args() -> Args {
         threads: 1,
         seconds: 30,
         pool_pages: 65_536,
+        workers: None,
+        checkpointer: true,
         seed: 42,
         profile: false,
     };
@@ -71,6 +86,8 @@ fn args() -> Args {
             "--threads" => args.threads = value.parse().expect("threads"),
             "--seconds" => args.seconds = value.parse().expect("seconds"),
             "--pool-pages" => args.pool_pages = value.parse().expect("pool pages"),
+            "--workers" => args.workers = Some(value.parse().expect("workers")),
+            "--checkpointer" => args.checkpointer = value == "on",
             "--seed" => args.seed = value.parse().expect("seed"),
             "--profile" => args.profile = value == "on",
             other => panic!("unknown flag {other}"),
@@ -79,6 +96,11 @@ fn args() -> Args {
     if let Some(warehouses) = warehouses {
         args.scale.warehouses = warehouses;
     }
+    // Each terminal holds a connection, and each connection holds a worker.
+    assert!(
+        args.workers.is_none_or(|workers| workers >= args.threads),
+        "--workers must be at least --threads: each terminal needs a worker of its own"
+    );
     for engine in &args.engines {
         assert!(ENGINES.contains(&engine.as_str()), "unknown engine {engine}");
     }
@@ -175,7 +197,7 @@ fn on_many<C: Conn>(args: &Args, connect: impl Fn() -> C + Sync) -> Report {
 fn run(engine: &str, args: &Args, dir: &Path) -> Report {
     use gluesql_redb_storage::RedbStorage;
     use gluesql_sqlite_storage::SqliteStorage;
-    let workers = args.threads.max(1);
+    let config = args.varaq();
     match engine {
         "sqlite-memory" => on_one(args, &mut NativeSqlite::open(None, "FULL")),
         "sqlite-wal-full" => {
@@ -214,7 +236,7 @@ fn run(engine: &str, args: &Args, dir: &Path) -> Report {
         }
         "varaq-memory" | "varaq-memory-si" => {
             let isolation = isolation_of(engine);
-            let db = varaq(None, workers, args.pool_pages, Durability::Durable, isolation);
+            let db = varaq(None, config, Durability::Durable, isolation);
             on_many(args, || Glue21::new(db.connect().expect("connection"), true))
         }
         "varaq-file" | "varaq-file-eventual" | "varaq-file-si" => {
@@ -225,8 +247,7 @@ fn run(engine: &str, args: &Args, dir: &Path) -> Report {
             };
             let db = varaq(
                 Some(&dir.join("varaq")),
-                workers,
-                args.pool_pages,
+                config,
                 durability,
                 isolation_of(engine),
             );
@@ -250,6 +271,18 @@ fn main() {
          {} terminal(s), {} s",
         scale.warehouses, scale.items, scale.customers, scale.orders, args.threads, args.seconds
     );
+    if args.engines.iter().any(|engine| engine.starts_with("varaq")) {
+        let config = args.varaq();
+        println!(
+            "Varaq: {} worker(s), a pool of {} pages ({} MiB), a {} MiB log ring per worker, \
+             checkpointer {} (stores on files)",
+            config.workers,
+            config.pool_pages,
+            config.pool_pages * 4 / 1024,
+            LOG_RING_BYTES >> 20,
+            if config.checkpointer { "on" } else { "off" },
+        );
+    }
     println!(
         "| engine | load s | indexes | tx/s | New-Order/min | NO p50 ms | NO p99 ms | retries | \
          rollbacks | consistent |"
