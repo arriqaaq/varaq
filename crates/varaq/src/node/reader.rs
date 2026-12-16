@@ -406,6 +406,16 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
         if cfg!(rp_off_headskip) || len < HEAD || needle.len() < HEAD {
             return self.cmp_key(at, len, needle, wide);
         }
+        // A tie on the head at a leaf is nearly always the key itself, so equality is tried
+        // first, eight bytes at a time, without building the big-endian words an order needs
+        // (rp_off_eqfirst: the ordered compare only).
+        if !cfg!(rp_off_eqfirst)
+            && len == needle.len()
+            && let Some(rest) = needle.get(HEAD..)
+            && self.guard.latch().equals_at(at + HEAD, rest) == Some(true)
+        {
+            return Ok(Ordering::Equal);
+        }
         let mut off = HEAD;
         loop {
             let next = self.key_wide(at + off, len - off)?;

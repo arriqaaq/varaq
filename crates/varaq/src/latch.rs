@@ -229,6 +229,33 @@ impl<T: AnyBits, const W: usize> HybridLatch<T, W> {
     pub(crate) fn word_or_zero(&self, w: usize) -> u64 {
         self.words.get(w).map_or(0, |word| word.load(Ordering::Acquire))
     }
+    /// Whether bytes at..at + with.len() of the words are `with`, for `with` of eight bytes or
+    /// more (None for a shorter one, or past the words). Eight bytes at a time, each one funnel
+    /// shift of two words, and the last eight overlapping the ones before, so there is no mask
+    /// and no partial word. Bytes are compared as stored, with no swap: only equality is asked.
+    /// A torn read gives a wrong answer, which the caller's recheck catches.
+    #[inline]
+    pub(crate) fn equals_at(&self, at: usize, with: &[u8]) -> Option<bool> {
+        let n = with.len();
+        let end = at.checked_add(n)?;
+        if n < 8 || end > W * 8 {
+            return None;
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        let eight = |b: usize| {
+            funnel(self.word_or_zero(b / 8), self.word_or_zero(b / 8 + 1), (b % 8) as u32 * 8)
+        };
+        let mut diff = 0;
+        let mut i = 0;
+        while i + 8 < n {
+            let chunk = with.get(i..).and_then(<[u8]>::first_chunk::<8>)?;
+            diff |= eight(at + i) ^ u64::from_le_bytes(*chunk);
+            i += 8;
+        }
+        let last = with.last_chunk::<8>()?;
+        diff |= eight(end - 8) ^ u64::from_le_bytes(*last);
+        Some(diff == 0)
+    }
     pub(crate) fn peek_fixed<const N: usize>(&self, at: usize) -> Option<[u8; N]> {
         let end = at.checked_add(N)?;
         if end > W * 8 {
@@ -779,6 +806,37 @@ mod peek_tests {
             }
             let mut over = vec![0_u8; W * 8 - at + 1];
             assert!(!latch.peek_words(at, &mut over), "at {at} past the page is refused");
+        }
+    }
+    /// equals_at agrees with comparing the plain bytes, for every offset and length of eight
+    /// or more inside the page, and finds a difference at any one byte; it refuses lengths
+    /// under eight and ranges past the page.
+    #[test]
+    fn equals_at_matches_the_bytes() {
+        const W: usize = 6;
+        let page: [u8; W * 8] =
+            core::array::from_fn(|i| (i as u8).wrapping_mul(37).wrapping_add(11));
+        let latch = HybridLatch::<[u8; W * 8], W>::new(page);
+        for at in 0..=W * 8 {
+            for len in 0..=W * 8 - at {
+                let mut with = page[at..at + len].to_vec();
+                if len < 8 {
+                    assert_eq!(latch.equals_at(at, &with), None, "at {at} len {len}: short");
+                    continue;
+                }
+                assert_eq!(latch.equals_at(at, &with), Some(true), "at {at} len {len}");
+                for i in 0..len {
+                    with[i] ^= 0x40;
+                    assert_eq!(
+                        latch.equals_at(at, &with),
+                        Some(false),
+                        "at {at} len {len} byte {i}"
+                    );
+                    with[i] ^= 0x40;
+                }
+            }
+            let over = vec![0_u8; W * 8 - at + 1];
+            assert_eq!(latch.equals_at(at, &over), None, "at {at} past the page");
         }
     }
     /// words_into fills exactly bytes 8 * from..8 * to with the page's bytes, for every word
