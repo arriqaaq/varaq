@@ -1,0 +1,90 @@
+--------------------------------------------------------------------------------
+Profile data file '/home/user/bench/delcg/cg-remove.out' (creator: callgrind-3.22.0)
+--------------------------------------------------------------------------------
+I1 cache: 
+D1 cache: 
+LL cache: 
+Timerange: Basic block 0 - 3353878438
+Trigger: Program termination
+Profiled target:  /home/user/bench/del-target/release/delete_cg /home/user/bench/delcg/run-remove remove 200000 100000 50000 33 3 (PID 2720, part 1)
+Events recorded:  Ir
+Events shown:     Ir
+Event sort order: Ir
+Thresholds:       99
+Include dirs:     
+User annotated:   
+Auto-annotation:  on
+
+--------------------------------------------------------------------------------
+Ir                     
+--------------------------------------------------------------------------------
+3,520,632,543 (100.0%)  PROGRAM TOTALS
+
+--------------------------------------------------------------------------------
+Ir                      file:function
+--------------------------------------------------------------------------------
+3,520,632,543 (100.0%)  ./csu/../csu/libc-start.c:__libc_start_main@@GLIBC_2.34 [/usr/lib/x86_64-linux-gnu/libc.so.6]
+3,520,632,543 (100.0%)  ./csu/../sysdeps/nptl/libc_start_call_main.h:(below main) [/usr/lib/x86_64-linux-gnu/libc.so.6]
+3,520,632,543 (100.0%)  /home/user/varaq-del/study/delete-path/harness/src/bin/delete_cg.rs:delete_cg::main
+3,520,632,543 (100.0%)  /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:std::rt::lang_start::<()>::{closure#0}
+3,520,632,543 (100.0%)  /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:std::rt::lang_start_internal
+3,520,632,543 (100.0%)  /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()>
+3,520,632,543 (100.0%)  /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/rt.rs:std::rt::lang_start::<()>::{closure#0} [/home/user/bench/del-target/release/delete_cg]
+3,520,632,543 (100.0%)  /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/rt.rs:std::rt::lang_start_internal [/home/user/bench/del-target/release/delete_cg]
+3,520,632,543 (100.0%)  /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/sys/backtrace.rs:std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()> [/home/user/bench/del-target/release/delete_cg]
+3,520,632,543 (100.0%)  ???:(below main) [/home/user/bench/del-target/release/delete_cg]
+3,520,632,543 (100.0%)  ???:0x000000000001f530 [/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2]
+3,520,632,543 (100.0%)  ???:main [/home/user/bench/del-target/release/delete_cg]
+3,520,632,543 (100.0%)  study/delete-path/harness/src/bin/delete_cg.rs:delete_cg::main [/home/user/bench/del-target/release/delete_cg]
+3,520,632,543 (100.0%)  study/delete-path/harness/src/bin/delete_cg.rs:delete_cg::measured_phase [/home/user/bench/del-target/release/delete_cg]
+1,996,003,543 (56.69%)  /home/user/varaq-del/crates/varaq/src/txn/db.rs:<varaq::txn::db::Transaction>::commit
+1,970,432,783 (55.97%)  crates/varaq/src/txn/db.rs:<varaq::txn::db::Ack>::finish [/home/user/bench/del-target/release/delete_cg]
+1,970,023,928 (55.96%)  crates/varaq/src/txn/db.rs:<varaq::txn::db::Db>::collect [/home/user/bench/del-target/release/delete_cg]
+1,748,391,250 (49.66%)  crates/varaq/src/tree/remove.rs:<varaq::tree::Tree>::remove_inner [/home/user/bench/del-target/release/delete_cg]
+1,519,327,474 (43.15%)  /home/user/varaq-del/crates/varaq/src/txn/db.rs:<varaq::txn::db::Transaction>::remove
+1,518,727,474 (43.14%)  crates/varaq/src/txn/db.rs:<varaq::txn::db::Transaction>::remove [/home/user/bench/del-target/release/delete_cg]
+1,517,627,474 (43.11%)  crates/varaq/src/txn/db.rs:<varaq::txn::db::Transaction>::write [/home/user/bench/del-target/release/delete_cg]
+1,264,069,184 (35.90%)  crates/varaq/src/tree/insert.rs:<varaq::tree::Tree>::insert_expecting [/home/user/bench/del-target/release/delete_cg]
+1,253,669,184 (35.61%)  crates/varaq/src/tree/insert.rs:<varaq::tree::Tree>::insert_staged [/home/user/bench/del-target/release/delete_cg]
+1,060,427,858 (30.12%)  crates/varaq/src/tree/insert.rs:<varaq::tree::Tree>::try_insert [/home/user/bench/del-target/release/delete_cg]
+  910,494,198 (25.86%)  /home/user/varaq-del/crates/varaq/src/txn/versions.rs:<varaq::txn::versions::Versions>::purge_with::<<varaq::txn::db::Db>::collect::{closure#0}>
+  886,927,776 (25.19%)  crates/varaq/src/tree/remove.rs:<varaq::txn::db::Db>::collect
+  863,263,474 (24.52%)  crates/varaq/src/tree/remove.rs:<varaq::txn::versions::Versions>::purge_with::<<varaq::txn::db::Db>::collect::{closure#0}>
+  748,304,428 (21.25%)  /home/user/varaq-del/crates/varaq/src/txn/versions.rs:<varaq::txn::versions::Versions>::put
+  742,504,428 (21.09%)  crates/varaq/src/tree/insert.rs:<varaq::txn::versions::Versions>::put
+  688,761,998 (19.56%)  /home/user/varaq-del/crates/varaq/src/tree/merge.rs:<varaq::tree::Tree>::try_merge
+  663,136,120 (18.84%)  crates/varaq/src/tree/merge.rs:<varaq::tree::Tree>::try_merge [/home/user/bench/del-target/release/delete_cg]
+  528,664,756 (15.02%)  /home/user/varaq-del/crates/varaq/src/tree/blob.rs:<varaq::tree::Tree>::compare_stored_and_insert_logged
+  527,927,823 (15.00%)  ./string/../sysdeps/x86_64/multiarch/memmove-vec-unaligned-erms.S:__memcpy_avx_unaligned_erms [/usr/lib/x86_64-linux-gnu/libc.so.6]
+  524,164,756 (14.89%)  crates/varaq/src/tree/insert.rs:<varaq::tree::Tree>::compare_stored_and_insert_logged
+  353,523,973 (10.04%)  crates/varaq/src/node/reader.rs:<varaq::tree::Tree>::descend
+  349,487,892 ( 9.93%)  /home/user/varaq-del/crates/varaq/src/tree.rs:<varaq::tree::Tree>::descend
+  345,232,976 ( 9.81%)  crates/varaq/src/tree/merge.rs:<varaq::tree::Tree>::merge_with_right [/home/user/bench/del-target/release/delete_cg]
+  331,028,901 ( 9.40%)  /home/user/varaq-del/crates/varaq/src/latch.rs:<varaq::latch::ExclusiveGuard<varaq::node::Node, 512>>::update_ranges::<(varaq::tree::insert::Attempt, bool), 2, <varaq::tree::Tree>::try_insert::{closure#2}::{closure#0
+  323,493,169 ( 9.19%)  crates/varaq/src/tree.rs:<varaq::tree::Tree>::descend [/home/user/bench/del-target/release/delete_cg]
+  285,243,816 ( 8.10%)  crates/varaq/src/tree.rs:<varaq::tree::Tree>::mark_together_with [/home/user/bench/del-target/release/delete_cg]
+  277,188,274 ( 7.87%)  crates/varaq/src/tree/merge.rs:<varaq::tree::Tree>::merge_with_left [/home/user/bench/del-target/release/delete_cg]
+  259,642,761 ( 7.37%)  /home/user/varaq-del/crates/varaq/src/tree.rs:<varaq::tree::Tree>::descend_from
+  255,642,761 ( 7.26%)  crates/varaq/src/tree.rs:<varaq::tree::Tree>::descend_from [/home/user/bench/del-target/release/delete_cg]
+  248,825,410 ( 7.07%)  crates/varaq/src/wal/worker.rs:<varaq::wal::worker::Wal>::append_checked [/home/user/bench/del-target/release/delete_cg]
+  248,636,374 ( 7.06%)  /home/user/varaq-del/crates/varaq/src/wal/worker.rs:<varaq::wal::worker::Wal>::modified_many_as
+  241,882,141 ( 6.87%)  /home/user/varaq-del/crates/varaq/src/node/reader.rs:<varaq::node::reader::NodeRef<512>>::lower_bound
+  238,027,531 ( 6.76%)  crates/varaq/src/wal/worker.rs:<varaq::wal::worker::Wal>::modified_many_as [/home/user/bench/del-target/release/delete_cg]
+  196,439,875 ( 5.58%)  /home/user/varaq-del/crates/varaq/src/wal/ring.rs:<varaq::wal::ring::Ring>::append
+  182,169,478 ( 5.17%)  crates/varaq/src/wal/ring.rs:<varaq::wal::ring::Ring>::append [/home/user/bench/del-target/release/delete_cg]
+  175,676,062 ( 4.99%)  /home/user/varaq-del/crates/varaq/src/tree.rs:<varaq::tree::Tree>::mark_change
+  174,176,062 ( 4.95%)  crates/varaq/src/tree.rs:<varaq::tree::Tree>::mark_change [/home/user/bench/del-target/release/delete_cg]
+  172,174,675 ( 4.89%)  /home/user/varaq-del/crates/varaq/src/node/structure.rs:<varaq::node::Node>::merge_into
+  168,364,956 ( 4.78%)  /home/user/varaq-del/crates/varaq/src/wal/record.rs:varaq::wal::record::encode_into
+  162,237,342 ( 4.61%)  crates/varaq/src/tree/merge.rs:<varaq::tree::Tree>::mark_merge [/home/user/bench/del-target/release/delete_cg]
+  161,352,433 ( 4.58%)  crates/varaq/src/node/reader.rs:<varaq::node::reader::NodeRef<512>>::lower_bound [/home/user/bench/del-target/release/delete_cg]
+  160,218,281 ( 4.55%)  /home/user/varaq-del/crates/varaq/src/tree.rs:<varaq::tree::Tree>::read_stored_into::<varaq::tree::value::Append>
+  145,425,989 ( 4.13%)  crates/varaq/src/node/parts.rs:<varaq::node::Node>::insert_parts_reporting [/home/user/bench/del-target/release/delete_cg]
+  138,600,120 ( 3.94%)  /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/alloc/src/vec/spec_extend.rs:<varaq::txn::db::Db>::collect
+  138,300,120 ( 3.93%)  /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/alloc/src/vec/mod.rs:<alloc::vec::Vec<u8>>::extend_desugared::<alloc::collections::vec_deque::drain::Drain<u8>> [/home/user/bench/del-target/release/delete_cg]
+  133,210,377 ( 3.78%)  crates/varaq/src/tree/insert.rs:<varaq::tree::Tree>::split_below [/home/user/bench/del-target/release/delete_cg]
+  131,340,846 ( 3.73%)  crates/varaq/src/tree.rs:<varaq::tree::Tree>::read_stored_into::<varaq::tree::value::Append> [/home/user/bench/del-target/release/delete_cg]
+  121,481,480 ( 3.45%)  crates/varaq/src/node.rs:<varaq::latch::ExclusiveGuard<varaq::node::Node, 512>>::update_ranges::<(varaq::tree::insert::Attempt, bool), 2, <varaq::tree::Tree>::try_insert::{closure#2}::{closure#0}>
+  121,198,125 ( 3.44%)  /home/user/varaq-del/crates/varaq/src/node/parts.rs:<varaq::node::Node>::insert_parts_reporting
+  117,818,833 ( 3.35%)  /home/user/varaq-del/crates/varaq/src/node.rs:<varaq::node::Node>::lower_bound
+  113,662,175 ( 3.23%)  /home/user/varaq-del/crates/varaq/src/tree.rs:<varaq::tree::Tree>::mark_smo

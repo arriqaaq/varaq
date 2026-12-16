@@ -1,0 +1,29 @@
+keys 1000000, pool 262144 frames, chunk 50000, workers 33, ring 1291845632 bytes per worker
+== load: 1000000 ops in 4.13 s (242.0K ops/s)
+   catalog         0.1 MB         0 B/op  writes        17  syncs     17
+   log          1271.9 MB      1272 B/op  writes       174  syncs    118
+   data          293.6 MB       294 B/op  writes     71675  syncs     17
+   versions        0.0 MB         0 B/op  writes         0  syncs      0
+   all          1565.5 MB      1566 B/op
+   page records: 347438 images (0.347/op), 945001 changes (0.945/op); log records 1074908; log device writes 174; checkpoint increments 18
+== removals: 500000 ops in 4.78 s (104.7K ops/s)
+   catalog         4.7 MB         9 B/op  writes      1157  syncs     39
+   log          1085.0 MB      2170 B/op  writes       416  syncs    361
+   data          992.6 MB      1985 B/op  writes    242340  syncs     40
+   versions        0.0 MB         0 B/op  writes         0  syncs      0
+   all          2082.4 MB      4165 B/op
+   page records: 292670 images (0.585/op), 822696 changes (1.645/op); log records 1028886; log device writes 416; checkpoint increments 40
+== updates: 250000 ops in 1.40 s (178.9K ops/s)
+   catalog         2.0 MB         8 B/op  writes       488  syncs      5
+   log           201.9 MB       808 B/op  writes        26  syncs     17
+   data           71.9 MB       288 B/op  writes     17557  syncs      4
+   versions        0.0 MB         0 B/op  writes         0  syncs      0
+   all           275.8 MB      1103 B/op
+   page records: 24454 images (0.098/op), 225546 changes (0.902/op); log records 250005; log device writes 26; checkpoint increments 3
+== inserts: 500000 ops in 1.73 s (289.0K ops/s)
+   catalog         1.8 MB         4 B/op  writes       435  syncs      8
+   log           596.1 MB      1192 B/op  writes        82  syncs     55
+   data          218.2 MB       436 B/op  writes     53278  syncs      8
+   versions        0.0 MB         0 B/op  writes         0  syncs      0
+   all           816.1 MB      1632 B/op
+   page records: 158892 images (0.318/op), 460810 changes (0.922/op); log records 530892; log device writes 82; checkpoint increments 9

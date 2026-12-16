@@ -1,0 +1,36 @@
+keys 5000000, pool 1048576 frames, chunk 50000, workers 33, ring 14310965248 bytes per worker (the default for 3 workers)
+== load: 5000000 ops in 22.78 s (219.5K ops/s)
+   catalog         0.0 MB         0 B/op  writes         7  syncs      7
+   log          5937.0 MB      1187 B/op  writes       766  syncs    426
+   data          754.9 MB       151 B/op  writes    184297  syncs      8
+   versions        0.0 MB         0 B/op  writes         0  syncs      0
+   all          6691.9 MB      1338 B/op
+   page records: 1590586 images (0.318/op), 4873626 changes (0.975/op); log records 5375013; log device writes 766; checkpoint increments 8
+== updates: 500000 ops in 2.33 s (214.9K ops/s)
+   catalog         0.0 MB         0 B/op  writes         1  syncs      1
+   log           316.7 MB       633 B/op  writes        42  syncs     23
+   data            0.0 MB         0 B/op  writes         0  syncs      0
+   versions        0.0 MB         0 B/op  writes         0  syncs      0
+   all           316.7 MB       633 B/op
+   page records: 25744 images (0.051/op), 474256 changes (0.949/op); log records 500010; log device writes 42; checkpoint increments 0
+== removals: 2500000 ops in 22.06 s (113.3K ops/s)
+   catalog         0.6 MB         0 B/op  writes       143  syncs      4
+   log          2874.3 MB      1150 B/op  writes       377  syncs    210
+   data          562.2 MB       225 B/op  writes    137245  syncs      4
+   versions        0.0 MB         0 B/op  writes         0  syncs      0
+   all          3437.0 MB      1375 B/op
+   page records: 672644 images (0.269/op), 4909787 changes (1.964/op); log records 5146018; log device writes 377; checkpoint increments 4
+== retain (scan not counted): 1250000 ops in 6.07 s (205.9K ops/s)
+   catalog         3.2 MB         3 B/op  writes       785  syncs      3
+   log          1994.7 MB      1596 B/op  writes       250  syncs    134
+   data          499.1 MB       399 B/op  writes    121862  syncs      3
+   versions        0.0 MB         0 B/op  writes         0  syncs      0
+   all          2497.1 MB      1998 B/op
+   page records: 552732 images (0.442/op), 2456779 changes (1.965/op); log records 2628099; log device writes 250; checkpoint increments 3
+== repopulate: 1250000 ops in 5.55 s (225.4K ops/s)
+   catalog         2.7 MB         2 B/op  writes       657  syncs      2
+   log          1497.9 MB      1198 B/op  writes       197  syncs    110
+   data          326.6 MB       261 B/op  writes     79738  syncs      2
+   versions        0.0 MB         0 B/op  writes         0  syncs      0
+   all          1827.2 MB      1462 B/op
+   page records: 401322 images (0.321/op), 1221810 changes (0.977/op); log records 1346183; log device writes 197; checkpoint increments 2
