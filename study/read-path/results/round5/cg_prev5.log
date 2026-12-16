@@ -1,0 +1,32 @@
+==14459== Callgrind, a call-graph generating cache profiler
+==14459== Copyright (C) 2002-2017, and GNU GPL'd, by Josef Weidendorfer et al.
+==14459== Using Valgrind-3.22.0 and LibVEX; rerun with -h for copyright info
+==14459== Command: /tmp/claude-0/s/479831670595/scratchpad/rp/r5fin/layers_prev5_vg --mode tree --phases get,scan,range --ops 200000 --threads 1
+==14459== 
+--14459-- warning: L3 cache found, using its data for the LL simulation.
+--14459-- warning: specified LL cache: line_size 64  assoc 16  total_size 528,482,304
+--14459-- warning: simulated LL cache: line_size 64  assoc 32  total_size 536,870,912
+==14459== For interactive control, run 'callgrind_control -h'.
+L1 tree: load 3919 ops/s (255188 ns/op) | tree pages=21418 leaves=21149 (83.7 MiB, 47.3 keys/leaf, 87.7 B/key)
+L1 tree: get 1 thread     0.01M ops/s 67902.1 ns/op (sink=23600000)
+L1 tree: full scan 1000000 keys   0.14M keys/s 7243.68 ns/key
+L1 tree: range64       1K scans/s  709536 ns/scan (avg 64.0 keys)
+==14459== 
+==14459== Events    : Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw
+==14459== Collected : 8746613213 1911095338 1395495448 318531 100496601 20178009 2953 59051943 1460304
+==14459== 
+==14459== I   refs:      8,746,613,213
+==14459== I1  misses:          318,531
+==14459== LLi misses:            2,953
+==14459== I1  miss rate:          0.00%
+==14459== LLi miss rate:          0.00%
+==14459== 
+==14459== D   refs:      3,306,590,786  (1,911,095,338 rd + 1,395,495,448 wr)
+==14459== D1  misses:      120,674,610  (  100,496,601 rd +    20,178,009 wr)
+==14459== LLd misses:       60,512,247  (   59,051,943 rd +     1,460,304 wr)
+==14459== D1  miss rate:           3.6% (          5.3%   +           1.4%  )
+==14459== LLd miss rate:           1.8% (          3.1%   +           0.1%  )
+==14459== 
+==14459== LL refs:         120,993,141  (  100,815,132 rd +    20,178,009 wr)
+==14459== LL misses:        60,515,200  (   59,054,896 rd +     1,460,304 wr)
+==14459== LL miss rate:            0.5% (          0.6%   +           0.1%  )

@@ -59,7 +59,7 @@ CATS = {
         ("page-id translation: predict, confirm, hash table, frame checks",
          r"(^|:)(predict|predict_latched|predict_then_confirm|confirm|lookup_noted|resolve|warm_if_cooling|lookup_hashed|mix|bucket_of_hash|preferred_frame_of)$|bufmgr/|frame\.rs:"),
         ("fence checks (covers)", r"(^|:)covers$"),
-        ("in-node search (child_of, lower_bound)", r"(^|:)(child_of|child_at|lower_bound|lower_bound_counted|count_and_prefix|lower_bound_by|hinted_range|wide_at)$"),
+        ("in-node search (child_of, lower_bound)", r"(^|:)(child_of|child_at|lower_bound|lower_bound_counted|lower_bound_slot|count_and_prefix|lower_bound_by|hinted_range|wide_at)$"),
         ("node header (kind)", r"(^|:)kind$"),
         ("latch: optimistic version, recheck", r"latch\.rs:(optimistic|recheck|unchanged_since|sampled)$"),
         ("leaf value copy out (read_entry, sink)", r"(^|:)(read_entry|read_into|lookup_into|payload_sized)$|value\.rs:"),

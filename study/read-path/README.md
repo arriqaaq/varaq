@@ -70,6 +70,13 @@ what is left against vmcache, and which of it the design or safe Rust needs. In 
 on one thread and 1.34× on sixteen, full scans 2.48×, Range64 1.63×. Against round 3 alone, the
 change is inside this VM's noise.
 
+[Round 5](#round-5-the-descents-checks-and-the-leaf-slot) checks each inner node once per level,
+after the child's latch is sampled, where round 4 checked it twice. LeanStore and PrediCache check
+twice because in C++ a torn child pointer is a wild pointer. In safe Rust, nothing read from the
+child is acted on before the one check. Round 5 also decodes a leaf hit's slot once. A get drops to
+1,471 instructions (−5.9% on round 4, −61.9% on main), and inserts by 1.3%. Misses do not move.
+Five further cuts tried in round 5 all added instructions.
+
 Correctness checks (details in [Correctness](#correctness-round-1)):
 - three exhaustive unit tests;
 - a differential test against `BTreeMap` that exercises both scan paths;
@@ -673,28 +680,194 @@ Correctness of round 4:
   promotion: 200 of 200 valid;
 - `cargo fmt` and `cargo clippy --workspace --all-targets` clean.
 
+## Round 5: the descent's checks and the leaf slot
+
+After round 4, [How low a get can go](#how-low-a-get-can-go) found about 390 of a get's instructions
+in plumbing and in the value sink that were neither the 32-byte copy nor a check that varaq's design
+needs. Round 5 sets the descent's checks against LeanStore's and PrediCache's, and drops the ones
+that only C++ needs. It also stops a leaf read from decoding the hit's slot a second time. Four
+switches:
+
+| switch | change |
+|---|---|
+| `rp_off_searchcheck` | 17. The plain descent checks each inner node once, not twice |
+| `rp_off_stamp` | 18. The per-level check reads one latch word and version, with no match on whether the parent is the root |
+| `rp_off_leafslot` | 19. A leaf read uses the slot the search decoded for the hit |
+| `rp_off_rootcheck` | 20. The root's latch is checked twice per descent, not three times |
+
+**17. One check of each inner node (`tree.rs` `descend_trailed`, `Trail::RECHECK_SEARCH`).** Up to
+round 4, each inner node was checked twice. The first check came right after `child_of` read the
+child's id and slot. The second was the next level's `still_routed`, after the child's latch was
+sampled. LeanStore and PrediCache also check the parent twice:
+- LeanStore checks it before it follows the swip (`tryFastResolveSwip`'s `swip_guard.recheck()`,
+  `backend/leanstore/storage/buffer-manager/BufferManager.hpp:116`), and again once the child's
+  latch is taken (the `HybridPageGuard` constructor's `p_guard.recheck()`,
+  `sync-primitives/PageGuard.hpp:94`).
+- PrediCache checks it before `init()` reads the child's frame (`GuardO(pid, parent)` calls
+  `parent.checkVersionAndRestart()`, `guards.hpp:26`), and again when the move-assignment releases
+  the parent's guard (`guards.hpp:92-94`).
+
+In C++ the first check is needed: a swip or page id from a torn read, used unchecked, is a wild
+pointer or an index past the pool. Here is what varaq's plain descent does with a child id before
+the next level's check:
+- `page_id()` decodes it; a malformed id is an `Unwind`.
+- Translation computes the page's preferred frame. It reads that frame's state, page id and latch
+  version, or probes the translation table. Every lookup is bounds-checked: `pool.slot` returns
+  `None` past the pool.
+- A frame in the cooling stage is warmed, and the descent restarts. If the id was wrong, an
+  unrelated page stays cached a little longer.
+- A latch found held is noted (`refused_by`) only so the retry loop can count refusals toward its
+  livelock bound. The plain descent never waits on it.
+- A page that is not found is faulted in only after `still_routed` passes.
+- Nothing read from the child is acted on, and the parent hint is not recorded, until
+  `still_routed` passes.
+
+So a torn read costs at most a wasted translation and a restart, as a descent that lost a race
+already did. The trails that act on what translation reports keep the first check: `Announced` (a
+held read, which registers as a waiter on a refused latch) and `Vec<Level>` (an insert, which keeps
+the path). They set `Trail::RECHECK_SEARCH` to `true`, and the plain trail `()` sets it to `false`.
+Under `rp_off_searchcheck`, every descent checks twice.
+
+**18. One recheck for the root and the inner nodes (`latch.rs` `Stamp`).** The per-level
+`still_routed` matched on `above` to recheck either the root's latch (whose value is a child
+reference) or the parent node's latch. These are two latch types, so there were two code paths. A
+`Stamp` is a guard's latch word and sampled
+version, without the value type. Either guard gives one (`stamp()`). `Stamp::recheck` is
+`unchanged_since`'s check: an acquire fence, then an acquire load, not exclusive, same version. The
+descent keeps the stamp of the latch that routed it to the current level, and a fault's route takes
+its version from that stamp. The checks and their order are unchanged, with one code path.
+
+**19. The hit's slot, decoded once (`node/reader.rs` `lower_bound_slot`).** When a probe's head ties
+the key's, the search decodes that slot to compare the rest of the key. On a hit, that slot is the
+hit's, and `read_entry` decoded it again for the value's offset, length and flags. Now
+`lower_bound_slot` returns the decoded slot and `read_entry` uses it. Both reads came from the same
+optimistic guard, and the same recheck validates them before the value is returned, so one read is
+as safe as two were. `search_tests::lower_bound_agrees_with_a_sorted_list` now also checks that the
+decoded slot equals `slot(at)` on every hit. Each of three mutations fails it: the slot dropped, the
+slot decoded from another index, and one of its fields changed.
+
+**20. Two checks of the root, not three (`descend_trailed`).** `OptimisticGuard::read` rechecks the
+latch after it loads the value (`latch.rs` `read`), and the descent rechecked it again on the next
+line, with nothing in between. The first level's `still_routed` checks it once more, after the
+child's latch is sampled.
+
+Callgrind (`results/round5/summary.txt`). `prev5` is round 4's commit, `c3eba14`. Round 5 built
+with its four switches off (`off5`, `results/round5/off5/`) takes 1,590.5 per get, 27.1 more than
+`prev5`. The switches put round 4's checks back, but not all of its code: under them the descent
+still keeps the stamp for a fault's route, and the search still returns a slot, always `None`. So
+the table compares with round 4's own code, which gives the smaller cut. Against `off5`, the same
+source, a get's cut is 119.4 (−7.5%).
+
+| per op | prev5 | round 5 | change |
+|---|---:|---:|---:|
+| get | 1,563.3 | **1,471.1** | **−5.9%** |
+| full scan, per key | 141.2 | 141.2 | 0 |
+| Range64, per scan | 20,423.2 | 20,344.6 | −0.4% |
+| insert (tree load) | 5,708.2 | 5,633.7 | −1.3% |
+
+Misses do not change: a get takes 13.01 L1d and 5.16 LL misses either way. Data reads per get fall
+from 298.0 to 276.2 (−7.3%). The full scan makes one descent in all, so it does not move. Range64
+makes one descent per scan, and saves what a get saves at the inner levels.
+
+Each switch turned off alone, against all on (`results/round5/ablation.txt`), in instructions per
+op:
+
+| off alone | get | full scan | Range64 | insert |
+|---|---:|---:|---:|---:|
+| `rp_off_searchcheck` | +26.3 | 0 | +26.3 | +21.1 |
+| `rp_off_stamp` | +59.3 | 0 | +59.3 | +56.1 |
+| `rp_off_leafslot` | +12.9 | 0 | 0 | 0 |
+| `rp_off_rootcheck` | +4.9 | 0 | +4.9 | +8.3 |
+
+The four add up to more than the total (103.4 against 92.3), because each was measured with the
+other three on, and they interact. One oddity:
+the `rp_off_rootcheck` build's insert takes 4.2% more L1d misses (102.69 against 98.53). They are
+all on lines of the descent inlined into `try_insert`: 466,115 misses against 21,659 in round 5 and
+21,076 in `prev5`. LL misses are equal. `prev5` also checks the root three times and does not have
+these misses, so they come from how that one build compiled `try_insert`, not from the check.
+
+**Under eviction** (`results/round5/smallpool/`). The get phase with a 16,384-frame pool, as in
+round 4, per get:
+
+| | instructions | L1d misses | LL misses |
+|---|---:|---:|---:|
+| `prev5` | 3,648.0 | 37.87 | 24.47 |
+| round 5 | 3,548.8 | 37.92 | 24.47 |
+
+That is 2.7% fewer instructions, with the same misses. Each switch off alone adds 29.2
+(`searchcheck`), 65.1 (`stamp`), 12.8 (`leafslot`) and 7.6 (`rootcheck`).
+
+Where a get's instructions go now (`results/round5/attribution_t5_get.txt`):
+
+| per get | round 4 | round 5 | vmcache |
+|---|---:|---:|---:|
+| in-node search | 794.6 | 800.0 | 553.4 |
+| descent loop, retry and error plumbing | 309.1 | 229.4 | 42 |
+| page-id translation + latch | 192.0 | 187.0 | 185 |
+| leaf value copy | 193.6 | 180.6 | 39.9 |
+| parent hint | 30.0 | 30.0 | 0 |
+| node kind, harness | 44.0 | 44.0 | 36 |
+| **total** | **1,563.3** | **1,471.1** | **856.4** |
+
+The search gains 5.4 because the hit's slot is now decoded there, once, and no longer in the value
+copy. A get's simulated misses by category (`results/round5/misses_t5_get_*.txt`) are round 4's:
+13.01 L1d read misses (1.82 in translation) and 5.16 LL read misses (0.40 in translation).
+
+Tried in round 5 and dropped (`results/round5/dropped/notes.txt`, get phase, against round 5 before
+change 20, 1,475.96 per get):
+- **A first try outside the retry loop.** The get ran its optimistic read once, and entered
+  `retrying`'s loop only on an unwind. Passed as a closure, it stayed out of line: +29.5. With the
+  loop in a `#[cold]` function, `descend` had two call sites and was no longer inlined into either:
+  +17.3.
+- **A branch-free head search for inner nodes**, then a walk over head ties: +34.3. Inner nodes
+  rarely tie on a head (about 0.07 tie compares per get), so the walk bought nothing.
+- **The descent inlined into the get** (`#[inline(always)]` on `descend_trailed`): +125.7. The
+  descent's loop state and the get's sink are live at once, and the spills cost more than the
+  call.
+- **`peek_words` inlined**: +4.9 alone, +27.7 with the descent inlined.
+- **The parent hint's frame and slot in one `AtomicU64`**: 4.0 fewer data reads per get, but 3.0 more
+  instructions to pack and unpack.
+
+Correctness of round 5:
+- unit tests: the search test's new decoded-slot check, which each of three mutations fails. All lib
+  tests pass with every switch on (8) and with all 20 off (7) (`results/round5/libtests.txt`);
+- the differential test, seeds 1–20 at a 256-frame pool, all OK (`results/round5/difftest.txt`);
+- Tahqiq on stress-evict, stress-contended, stress-large and io-error-evict, 50 runs each, because
+  round 5 changes when a descent's reads are checked, and these configs drive concurrent writes,
+  eviction and restarts: 200 of 200 valid (`results/round5/tahqiq.txt`);
+- the measured binaries' machine code (`.text`) is byte for byte that of a build of the committed
+  library source (`cargo fmt` ran after they were built);
+- `cargo fmt` and `cargo clippy --workspace --all-targets` clean, with the switches on and with the
+  four round-5 switches off.
+
+Round 5 was not timed. A 6% cut in instructions is inside this VM's ±25% single-thread noise (see
+[Wall clock after round 4](#wall-clock-after-round-4)).
+
 ## How low a get can go
 
-Four rounds took a get from main's 3,857 instructions to 1,563 (−59.5%). vmcache, with the same
-node design, takes 856. Here is what is left, by category, and what closing each gap would take:
+Five rounds took a get from main's 3,857 instructions to 1,471 (−61.9%). vmcache, with the same
+node design, takes 856. Here is what is left after round 5, by category, and what closing each gap
+would take (`results/round5/attribution_t5_get.txt`):
 
-| per get | round 4 | vmcache | gap | what the gap is |
+| per get | round 5 | vmcache | gap | what the gap is |
 |---|---:|---:|---:|---|
-| page-id translation + latch | 192 | 185 | +7 | At the floor of PrediCache's design: a hash, one frame-word check and a version sample per level. vmcache pays for translation in the TLB instead, which callgrind does not count. |
-| in-node search | 795 | 553 | +241 | Same node layout and hints. Safe Rust's cost per read: every word is an atomic load with a bounds check (`word_or_zero`, `pair_at`, `checked_slot`: 123 of the 795), and a 4-byte head comes out of an 8-byte word by shift. Unchecked reads need `unsafe`, which the crate denies outside `latch.rs` and `pool.rs`; SIMD over the heads needs `core::arch`, also `unsafe`. |
-| leaf value copy | 194 | 40 | +154 | The 32-byte copy itself is 77 (`peek`: atomic word loads joined by funnel shifts). vmcache calls `memcpy`, which Rust cannot use on a page another thread may be writing. Most of the other 117 is implementation: the leaf's slot decode (about 24), `lookup_into`'s register saves (22), `read_entry`'s own steps (16), and the `Fixed` sink and `Stop` results (about 15). |
-| descent loop, retry and error plumbing | 309 | 42 | +267 | Part design: the cooling-stage check (`warm_if_cooling`, 16; LeanStore has a cooling stage, vmcache does not), the named-frame check (16), the root's latch. The rest is implementation: `descend` returns `Result<Leaf, Stop>` through memory (72), plus the retry loop, the trail and the per-level `still_routed` check. |
+| page-id translation + latch | 187 | 185 | +2 | At the floor of PrediCache's design: a hash, one frame-word check and a version sample per level. vmcache pays for translation in the TLB instead, which callgrind does not count. |
+| in-node search | 800 | 553 | +247 | Same node layout and hints. Safe Rust's cost per read: every word is an atomic load with a bounds check (`word_or_zero`, `pair_at`, `checked_slot`: 112 of the 800), and a 4-byte head comes out of an 8-byte word by shift. Unchecked reads need `unsafe`, which the crate denies outside `latch.rs` and `pool.rs`; SIMD over the heads needs `core::arch`, also `unsafe`. Since round 5 this row also holds the leaf hit's slot decode. |
+| leaf value copy | 181 | 40 | +141 | The 32-byte copy itself is 77.5 (`peek`: atomic word loads joined by funnel shifts). vmcache calls `memcpy`, which Rust cannot use on a page another thread may be writing. Of the other 103, about 64 are in `lookup_into` (its entry and exit, register saves, and the sink's std code inlined there) and about 34 are `read_entry`'s own steps. |
+| descent loop, retry and error plumbing | 229 | 42 | +187 | The out-of-line descent's entry and exit, with its `Result<Leaf, Stop>` returned through memory: 61. The per-level loop: 125, about 30 a level (decode the child id, recheck the route, record the parent hint, branch on leaf or inner, the fence flag, the promotion test). The retry loop and its error path: 31. The named-frame check: 12, which lets translation skip the table (round 2). |
 | parent hint | 30 | 0 | +30 | varaq's own: eviction finds a page's parent through it. vmcache and PrediCache keep no parent hint. |
 | node kind, harness | 44 | 36 | +8 | |
 
-So, keeping safe Rust and varaq's features, what can still go is in the plumbing and the value
-sink: about 390 of their instructions are neither the 32-byte copy nor the cooling and named
-checks. One probe after round 4: inlining the whole descent (`descend_trailed`) into the get
-changes it by −1.2 instructions (Range64 +0.2%). So the plumbing is not call overhead. It is
-spread over many small steps: the `Stop` results, the retry loop, and register spills in a loop
-that carries a guard, a frame and a version per level. Each further cut there would be a few
-percent at most, and how much a rewrite removes in all has not been measured. Below that, the search's bounds checks
-need unchecked reads, and the cooling check and the parent hint are varaq's design.
+Round 5 removed the descent's checks that only C++ needs. What remains is what LeanStore and
+PrediCache also do: one recheck of the parent per level after the child's latch, the frame check,
+and the version samples. Round 5 also showed that the remaining plumbing is not call overhead or a
+missing inline. Inlining the descent into the get costs 126 more, a first try outside the retry loop
+17 to 30 more, and packing the hint 3 more. What is left, by size:
+- The search's bounds-checked reads and the copy's atomic loads need `unsafe` to go further.
+- The descent's 61 of entry and exit and its 30 or so a level are implementation. A smaller `Leaf`,
+  returned in registers, might cut the first; that was not tried. Each cut tried in round 5 beyond
+  the four kept ones added instructions.
+- The parent hint (30) and the named-frame check (12) are varaq's design.
 
 ## Wall clock after round 4
 
@@ -821,6 +994,25 @@ BIN=/tmp/rp KIND=vg scripts/build_ab.sh t4 \
   no_hintsearch=rp_off_hintsearch no_fasthash=rp_off_fasthash no_placehome=rp_off_placehome
 ```
 
+Round 5's builds. `prev5` is round 4's commit, built from a checkout of `c3eba14` with the same
+script. `off5` is round 5 with its four switches off, which is not quite round 4's code (see
+[Round 5](#round-5-the-descents-checks-and-the-leaf-slot)):
+
+```bash
+BIN=/tmp/rp KIND=vg scripts/build_ab.sh t5 \
+  off5=rp_off_searchcheck,rp_off_stamp,rp_off_leafslot,rp_off_rootcheck \
+  no_searchcheck=rp_off_searchcheck no_stamp=rp_off_stamp no_leafslot=rp_off_leafslot \
+  no_rootcheck=rp_off_rootcheck
+```
+
+```bash
+git worktree add /tmp/r4 c3eba14
+```
+
+```bash
+cd /tmp/r4/study/read-path && BIN=/tmp/rp KIND=vg scripts/build_ab.sh prev5
+```
+
 Round 4's wall clock adds round 3's code as a fifth engine, and a single-thread get A/B. vmcache
 is `harness/vmcache_layers.cpp` from branch `claude/perf-study-vs-cbtree`, built with its
 `results/vmcache/README.md` line; main is the layers bench built against `12f187d`'s own
@@ -928,6 +1120,9 @@ vmcache's run (`results/callgrind/cgi_vmcache_get.*`) toggles on `phase_get` in
 - `results/round4/`: round 4's A/B runs, summary and one-switch-off table, the run under eviction
   (`smallpool/`), the get's attribution and misses, the difftest (seeds 1–20), Tahqiq, and the
   measurements of the leaf promotion it dropped (`dropped/`).
+- `results/round5/`: round 5's A/B runs, summary and one-switch-off table, the switches-off build
+  (`off5/`), the run under eviction (`smallpool/`), the get's attribution and misses, the difftest
+  (seeds 1–20), the lib tests, Tahqiq, and the changes it dropped (`dropped/`, with `notes.txt`).
 - `scripts/placement_sim.py`: pages shut out of their preferred frame, `mix` against `spread`.
 - `scripts/cg_totals.py`: per-op totals of callgrind runs that cover one phase.
 - `results/round4/wallclock/`: the five-engine rotation (`runs/`, `summary.txt`) and the
@@ -946,8 +1141,10 @@ vmcache's run (`results/callgrind/cgi_vmcache_get.*`) toggles on `phase_get` in
   [Round 4](#round-4-pages-in-their-preferred-frame). What is left of the search's gap to vmcache
   (795 against 553 per get) is mostly safe Rust's per-read bounds checks, which only unchecked
   reads would remove (see [How low a get can go](#how-low-a-get-can-go)).
-- **Plumbing and the value sink**: about 390 instructions per get, not yet rewritten (see
-  [How low a get can go](#how-low-a-get-can-go)).
+- **Plumbing and the value sink**: round 5 removed 80 instructions of plumbing and 13 of the value
+  sink per get. What is left, and what of it is design, is in
+  [How low a get can go](#how-low-a-get-can-go).
+- **Wall clock for round 5**: not run (a 6% instruction cut is inside this VM's noise).
 - **The first leaf of a scan** still goes through the chunked path, and so does a leaf whose hop
   fails (sibling not resident), which happens under memory pressure.
 - **Range64's extra misses** (see [What it costs](#what-it-costs)).

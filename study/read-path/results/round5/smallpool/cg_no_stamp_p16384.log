@@ -1,0 +1,33 @@
+==19266== Callgrind, a call-graph generating cache profiler
+==19266== Copyright (C) 2002-2017, and GNU GPL'd, by Josef Weidendorfer et al.
+==19266== Using Valgrind-3.22.0 and LibVEX; rerun with -h for copyright info
+==19266== Command: /tmp/claude-0/s/479831670595/scratchpad/rp/r5fin/layers_no_stamp_vg --mode tree --phases get --ops 200000 --threads 1 --pool 16384
+==19266== 
+--19266-- warning: L3 cache found, using its data for the LL simulation.
+--19266-- warning: specified LL cache: line_size 64  assoc 16  total_size 528,482,304
+--19266-- warning: simulated LL cache: line_size 64  assoc 32  total_size 536,870,912
+==19266== For interactive control, run 'callgrind_control -h'.
+==19266== brk segment overflow in thread #1: can't grow to 0x4859000
+==19266== (see section Limitations in user manual)
+==19266== NOTE: further instances of this message will not be shown
+L1 tree: load 3541 ops/s (282439 ns/op) | tree pages=16343 leaves=4 (63.8 MiB, 250000.0 keys/leaf, 66.9 B/key)
+L1 tree: get 1 thread     0.01M ops/s 79094.3 ns/op (sink=23600000)
+==19266== 
+==19266== Events    : Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw
+==19266== Collected : 4336685951 1053237507 584010412 1556 45480352 21750094 1219 29368599 18160222
+==19266== 
+==19266== I   refs:      4,336,685,951
+==19266== I1  misses:            1,556
+==19266== LLi misses:            1,219
+==19266== I1  miss rate:          0.00%
+==19266== LLi miss rate:          0.00%
+==19266== 
+==19266== D   refs:      1,637,247,919  (1,053,237,507 rd + 584,010,412 wr)
+==19266== D1  misses:       67,230,446  (   45,480,352 rd +  21,750,094 wr)
+==19266== LLd misses:       47,528,821  (   29,368,599 rd +  18,160,222 wr)
+==19266== D1  miss rate:           4.1% (          4.3%   +         3.7%  )
+==19266== LLd miss rate:           2.9% (          2.8%   +         3.1%  )
+==19266== 
+==19266== LL refs:          67,232,002  (   45,481,908 rd +  21,750,094 wr)
+==19266== LL misses:        47,530,040  (   29,369,818 rd +  18,160,222 wr)
+==19266== LL miss rate:            0.8% (          0.5%   +         3.1%  )

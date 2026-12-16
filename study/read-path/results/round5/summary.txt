@@ -1,0 +1,28 @@
+
+get (phase_get, per op)
+                           prev5              t5
+  instructions           1563.34  1471.05  -5.9%
+  data reads              298.02   276.19  -7.3%
+  L1d misses               13.01    13.01  -0.0%
+  LL misses                 5.16     5.16  -0.0%
+
+full scan, per key (phase_full_scan, per op)
+                           prev5              t5
+  instructions            141.20   141.20  -0.0%
+  data reads               47.18    47.18  -0.0%
+  L1d misses                1.05     1.05  -0.0%
+  LL misses                 1.04     1.04  -0.0%
+
+Range64, per scan (phase_range64, per op)
+                           prev5              t5
+  instructions          20423.21 20344.62  -0.4%
+  data reads             5542.70  5522.71  -0.4%
+  L1d misses              108.23   108.21  -0.0%
+  LL misses                88.26    88.26  +0.0%
+
+insert (phase_load_tree, per op)
+                           prev5              t5
+  instructions           5708.24  5633.67  -1.3%
+  data reads             1229.16  1210.02  -1.6%
+  L1d misses               98.59    98.53  -0.1%
+  LL misses                48.86    48.86  -0.0%

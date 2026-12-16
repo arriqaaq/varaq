@@ -1,0 +1,42 @@
+Round 5: changes tried and dropped. Callgrind, layers bench, get phase only (1.2M gets: 1M warm-up
+plus 200K timed), instructions per get. Every build below is round 5's code with the round-5 switches
+on except where noted, plus the one change named. `base` is that code without the change: 1,475.96,
+before `rp_off_rootcheck`'s change was added (with it, round 5 is 1,471.05).
+
+                       instructions  data reads  L1d misses  LL misses
+base                        1475.96      294.12       13.01       5.16
+firsttry_cold               1493.22      298.93       13.01       5.16   +17.3
+headsearch                  1510.27      295.54       13.08       5.24   +34.3
+readinline                  1601.68      314.42       13.00       5.16  +125.7
+peekinline                  1480.84      293.31       13.01       5.16    +4.9
+readinline_peekinline       1629.36      331.92       13.00       5.16  +153.4
+hintpack                    1478.95      290.12       13.01       5.16    +3.0
+
+firsttry_closure / firsttry_closure_base: full A/B (all four phases) of the first form of the
+first-try change, against the same code without it: get 1505.45 against 1475.96 (+29.5); full
+scan, Range64 and insert identical.
+
+What each one was:
+
+- firsttry (two forms). A get tried its read once outside `retrying`'s loop, and went to the loop
+  only on an unwind, so the common case would not carry the loop's state. The first form passed
+  the read as a closure; the compiler kept the closure out of line (+29.5). The second form put
+  the loop in a `#[cold]` function: `descend` then had two call sites and stopped being inlined
+  into either (+17.3).
+
+- headsearch. A branch-free binary search over an inner node's 4-byte key heads, then a walk over
+  the slots that tie on the head, in place of the search that compares past the head inside the
+  halving loop. Inner nodes rarely tie on a head (about 0.07 tie compares per get), so the walk
+  bought nothing, and the extra pass cost more than the 0.09 search iterations per get it saved
+  (6.83 against 6.92).
+
+- readinline. `#[inline(always)]` on `descend_trailed`, so the whole descent sits in
+  `lookup_into`. Register pressure: the descent's loop state and the get's sink are live at once,
+  and the spills cost 125.7 more per get than the call.
+
+- peekinline. `#[inline(always)]` on `HybridLatch::peek_words` (the 32-byte value copy). +4.9
+  alone, +27.7 on top of readinline.
+
+- hintpack. The parent hint's frame and slot in one AtomicU64 (one store and one load in place of
+  two). Data reads fall by 4.0 per get, instructions rise by 3.0: packing and unpacking cost more
+  than the store saved.

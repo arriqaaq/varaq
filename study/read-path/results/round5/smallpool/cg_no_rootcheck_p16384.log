@@ -1,0 +1,33 @@
+==19268== Callgrind, a call-graph generating cache profiler
+==19268== Copyright (C) 2002-2017, and GNU GPL'd, by Josef Weidendorfer et al.
+==19268== Using Valgrind-3.22.0 and LibVEX; rerun with -h for copyright info
+==19268== Command: /tmp/claude-0/s/479831670595/scratchpad/rp/r5fin/layers_no_rootcheck_vg --mode tree --phases get --ops 200000 --threads 1 --pool 16384
+==19268== 
+--19268-- warning: L3 cache found, using its data for the LL simulation.
+--19268-- warning: specified LL cache: line_size 64  assoc 16  total_size 528,482,304
+--19268-- warning: simulated LL cache: line_size 64  assoc 32  total_size 536,870,912
+==19268== For interactive control, run 'callgrind_control -h'.
+==19268== brk segment overflow in thread #1: can't grow to 0x4859000
+==19268== (see section Limitations in user manual)
+==19268== NOTE: further instances of this message will not be shown
+L1 tree: load 3523 ops/s (283825 ns/op) | tree pages=16343 leaves=4 (63.8 MiB, 250000.0 keys/leaf, 66.9 B/key)
+L1 tree: get 1 thread     0.02M ops/s 66447.7 ns/op (sink=23600000)
+==19268== 
+==19268== Events    : Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw
+==19268== Collected : 4267597270 1056260718 569754566 984 45439772 21747171 806 29368549 18160222
+==19268== 
+==19268== I   refs:      4,267,597,270
+==19268== I1  misses:              984
+==19268== LLi misses:              806
+==19268== I1  miss rate:          0.00%
+==19268== LLi miss rate:          0.00%
+==19268== 
+==19268== D   refs:      1,626,015,284  (1,056,260,718 rd + 569,754,566 wr)
+==19268== D1  misses:       67,186,943  (   45,439,772 rd +  21,747,171 wr)
+==19268== LLd misses:       47,528,771  (   29,368,549 rd +  18,160,222 wr)
+==19268== D1  miss rate:           4.1% (          4.3%   +         3.8%  )
+==19268== LLd miss rate:           2.9% (          2.8%   +         3.2%  )
+==19268== 
+==19268== LL refs:          67,187,927  (   45,440,756 rd +  21,747,171 wr)
+==19268== LL misses:        47,529,577  (   29,369,355 rd +  18,160,222 wr)
+==19268== LL miss rate:            0.8% (          0.6%   +         3.2%  )

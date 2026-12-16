@@ -1,0 +1,121 @@
+# Each round-5 switch turned off alone, against t5 (all on): instructions per op (callgrind, layers bench)
+
+## no_searchcheck
+
+get (phase_get, per op)
+                              t5  no_searchcheck
+  instructions           1471.05  1497.36  +1.8%
+  data reads              276.19   290.59  +5.2%
+  L1d misses               13.01    13.01  +0.0%
+  LL misses                 5.16     5.16  +0.0%
+
+full scan, per key (phase_full_scan, per op)
+                              t5  no_searchcheck
+  instructions            141.20   141.20  +0.0%
+  data reads               47.18    47.18  +0.0%
+  L1d misses                1.05     1.05  +0.0%
+  LL misses                 1.04     1.04  +0.0%
+
+Range64, per scan (phase_range64, per op)
+                              t5  no_searchcheck
+  instructions          20344.62 20370.93  +0.1%
+  data reads             5522.71  5537.09  +0.3%
+  L1d misses              108.21   108.32  +0.1%
+  LL misses                88.26    88.26  +0.0%
+
+insert (phase_load_tree, per op)
+                              t5  no_searchcheck
+  instructions           5633.67  5654.80  +0.4%
+  data reads             1210.02  1223.51  +1.1%
+  L1d misses               98.53    98.46  -0.1%
+  LL misses                48.86    48.86  +0.0%
+
+## no_stamp
+
+get (phase_get, per op)
+                              t5        no_stamp
+  instructions           1471.05  1530.36  +4.0%
+  data reads              276.19   294.23  +6.5%
+  L1d misses               13.01    13.01  +0.0%
+  LL misses                 5.16     5.16  -0.0%
+
+full scan, per key (phase_full_scan, per op)
+                              t5        no_stamp
+  instructions            141.20   141.20  +0.0%
+  data reads               47.18    47.18  +0.0%
+  L1d misses                1.05     1.05  +0.0%
+  LL misses                 1.04     1.04  +0.0%
+
+Range64, per scan (phase_range64, per op)
+                              t5        no_stamp
+  instructions          20344.62 20403.94  +0.3%
+  data reads             5522.71  5540.75  +0.3%
+  L1d misses              108.21   108.22  +0.0%
+  LL misses                88.26    88.26  -0.0%
+
+insert (phase_load_tree, per op)
+                              t5        no_stamp
+  instructions           5633.67  5689.80  +1.0%
+  data reads             1210.02  1227.29  +1.4%
+  L1d misses               98.53    98.47  -0.1%
+  LL misses                48.86    48.86  +0.0%
+
+## no_leafslot
+
+get (phase_get, per op)
+                              t5     no_leafslot
+  instructions           1471.05  1483.95  +0.9%
+  data reads              276.19   276.70  +0.2%
+  L1d misses               13.01    13.01  -0.0%
+  LL misses                 5.16     5.16  -0.0%
+
+full scan, per key (phase_full_scan, per op)
+                              t5     no_leafslot
+  instructions            141.20   141.20  +0.0%
+  data reads               47.18    47.18  +0.0%
+  L1d misses                1.05     1.05  +0.0%
+  LL misses                 1.04     1.04  +0.0%
+
+Range64, per scan (phase_range64, per op)
+                              t5     no_leafslot
+  instructions          20344.62 20344.62  +0.0%
+  data reads             5522.71  5522.71  +0.0%
+  L1d misses              108.21   108.22  +0.0%
+  LL misses                88.26    88.26  -0.0%
+
+insert (phase_load_tree, per op)
+                              t5     no_leafslot
+  instructions           5633.67  5633.67  +0.0%
+  data reads             1210.02  1210.02  +0.0%
+  L1d misses               98.53    98.59  +0.1%
+  LL misses                48.86    48.86  +0.0%
+
+## no_rootcheck
+
+get (phase_get, per op)
+                              t5    no_rootcheck
+  instructions           1471.05  1475.96  +0.3%
+  data reads              276.19   294.12  +6.5%
+  L1d misses               13.01    13.02  +0.0%
+  LL misses                 5.16     5.16  +0.0%
+
+full scan, per key (phase_full_scan, per op)
+                              t5    no_rootcheck
+  instructions            141.20   141.20  +0.0%
+  data reads               47.18    47.18  +0.0%
+  L1d misses                1.05     1.05  +0.0%
+  LL misses                 1.04     1.04  +0.0%
+
+Range64, per scan (phase_range64, per op)
+                              t5    no_rootcheck
+  instructions          20344.62 20349.53  +0.0%
+  data reads             5522.71  5540.64  +0.3%
+  L1d misses              108.21   108.24  +0.0%
+  LL misses                88.26    88.26  +0.0%
+
+insert (phase_load_tree, per op)
+                              t5    no_rootcheck
+  instructions           5633.67  5641.96  +0.1%
+  data reads             1210.02  1227.57  +1.5%
+  L1d misses               98.53   102.69  +4.2%
+  LL misses                48.86    48.86  +0.0%
