@@ -6,7 +6,7 @@ use {
     crate::{
         ast::{BinaryOperator, ForeignKey, ReferentialAction},
         executor::context::StatementContext,
-        plan::ExprPlan,
+        plan::{ExprPlan, TableAccessPlan},
         result::Result,
         store::{GStore, GStoreMut},
     },
@@ -28,6 +28,7 @@ pub fn delete<T: GStore + GStoreMut>(
     storage: &mut T,
     stmt_context: StatementContext<'_>,
     table_name: &str,
+    access: &TableAccessPlan,
     selection: Option<&ExprPlan>,
 ) -> Result<Payload> {
     let columns = Rc::from(fetch_columns(stmt_context, table_name)?);
@@ -41,7 +42,14 @@ pub fn delete<T: GStore + GStoreMut>(
         .collect::<Result<Vec<_>>>()?;
 
     let mut keys = Vec::new();
-    for item in fetch(storage, stmt_context, table_name, columns, selection)? {
+    for item in fetch(
+        storage,
+        stmt_context,
+        table_name,
+        access,
+        columns,
+        selection,
+    )? {
         let (key, row) = item?;
 
         for (referencing, columns) in &referencings {
@@ -71,6 +79,7 @@ pub fn delete<T: GStore + GStoreMut>(
                 storage,
                 stmt_context,
                 referencing_table_name,
+                &TableAccessPlan::FullScan,
                 Rc::clone(columns),
                 Some(expr),
             )?;

@@ -79,6 +79,7 @@ impl ScanColumnsPlanner<'_> {
             StatementPlanKind::Update {
                 assignments,
                 selection,
+                access,
                 ..
             } => {
                 for assignment in assignments {
@@ -87,12 +88,19 @@ impl ScanColumnsPlanner<'_> {
                 if let Some(expr) = selection {
                     self.visit_expr(expr).unwrap();
                 }
+                if let Some(expr) = access.expr_mut() {
+                    self.visit_expr(expr).unwrap();
+                }
             }
             StatementPlanKind::Delete {
-                selection: Some(expr),
-                ..
+                selection, access, ..
             } => {
-                self.visit_expr(expr).unwrap();
+                if let Some(expr) = selection {
+                    self.visit_expr(expr).unwrap();
+                }
+                if let Some(expr) = access.expr_mut() {
+                    self.visit_expr(expr).unwrap();
+                }
             }
             _ => {}
         }

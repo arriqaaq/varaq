@@ -25,6 +25,7 @@ pub fn plan(mut statement: StatementPlan) -> StatementPlan {
         StatementPlanKind::Update {
             assignments,
             selection,
+            access,
             ..
         } => {
             for assignment in assignments {
@@ -33,11 +34,20 @@ pub fn plan(mut statement: StatementPlan) -> StatementPlan {
             if let Some(expr) = selection {
                 plan_expr(expr);
             }
+            if let Some(expr) = access.expr_mut() {
+                plan_expr(expr);
+            }
         }
         StatementPlanKind::Delete {
-            selection: Some(expr),
-            ..
-        } => plan_expr(expr),
+            selection, access, ..
+        } => {
+            if let Some(expr) = selection {
+                plan_expr(expr);
+            }
+            if let Some(expr) = access.expr_mut() {
+                plan_expr(expr);
+            }
+        }
         _ => {}
     }
     statement
@@ -649,6 +659,7 @@ mod tests {
                 ))),
             }],
             selection: None,
+            access: TableAccessPlan::FullScan,
         }
         .into();
         assert_eq!(actual, expected);
@@ -668,6 +679,7 @@ mod tests {
                     "SELECT COUNT(*) FROM Source",
                 )))),
             }),
+            access: TableAccessPlan::FullScan,
         }
         .into();
         assert_eq!(actual, expected);
@@ -682,6 +694,7 @@ mod tests {
                     "SELECT COUNT(*) FROM Source",
                 )))),
             }),
+            access: TableAccessPlan::FullScan,
         }
         .into();
         assert_eq!(actual, expected);

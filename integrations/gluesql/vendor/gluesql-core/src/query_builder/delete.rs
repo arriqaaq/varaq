@@ -1,7 +1,7 @@
 use {
     super::{Build, ExprNode},
     crate::{
-        plan::{StatementPlan, StatementPlanKind},
+        plan::{StatementPlan, StatementPlanKind, TableAccessPlan},
         result::Result,
     },
 };
@@ -39,6 +39,7 @@ impl Build for DeleteNode<'_> {
         Ok(StatementPlanKind::Delete {
             table_name,
             selection,
+            access: TableAccessPlan::FullScan,
         }
         .into())
     }

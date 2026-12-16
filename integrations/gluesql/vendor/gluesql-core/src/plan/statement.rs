@@ -55,10 +55,14 @@ pub enum StatementPlanKind {
         table_name: String,
         assignments: Vec<AssignmentPlan>,
         selection: Option<ExprPlan>,
+        /// How the rows to update are read. `selection` is still checked against each of them.
+        access: TableAccessPlan,
     },
     Delete {
         table_name: String,
         selection: Option<ExprPlan>,
+        /// How the rows to delete are read. `selection` is still checked against each of them.
+        access: TableAccessPlan,
     },
     CreateTable {
         if_not_exists: bool,
@@ -132,6 +136,7 @@ impl From<ast::Statement> for StatementPlanKind {
                 table_name,
                 assignments: assignments.into_iter().map(Into::into).collect(),
                 selection: selection.map(Into::into),
+                access: TableAccessPlan::FullScan,
             },
             ast::Statement::Delete {
                 table_name,
@@ -139,6 +144,7 @@ impl From<ast::Statement> for StatementPlanKind {
             } => Self::Delete {
                 table_name,
                 selection: selection.map(Into::into),
+                access: TableAccessPlan::FullScan,
             },
             ast::Statement::CreateTable {
                 if_not_exists,

@@ -50,6 +50,7 @@ fn transform_statement(schema_map: &SchemaMap, kind: &mut StatementPlanKind) {
             table_name,
             assignments,
             selection,
+            access,
         } => {
             let table_is_schemaless = is_schemaless_table(schema_map, table_name);
 
@@ -62,18 +63,19 @@ fn transform_statement(schema_map: &SchemaMap, kind: &mut StatementPlanKind) {
                 );
             }
 
-            if let Some(selection) = selection {
-                transform_single_table_expr(schema_map, selection, table_name, table_is_schemaless);
+            for expr in selection.iter_mut().chain(access.expr_mut()) {
+                transform_single_table_expr(schema_map, expr, table_name, table_is_schemaless);
             }
         }
         StatementPlanKind::Delete {
             table_name,
             selection,
+            access,
         } => {
             let table_is_schemaless = is_schemaless_table(schema_map, table_name);
 
-            if let Some(selection) = selection {
-                transform_single_table_expr(schema_map, selection, table_name, table_is_schemaless);
+            for expr in selection.iter_mut().chain(access.expr_mut()) {
+                transform_single_table_expr(schema_map, expr, table_name, table_is_schemaless);
             }
         }
         StatementPlanKind::CreateTable {

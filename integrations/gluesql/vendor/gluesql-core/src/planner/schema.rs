@@ -36,6 +36,7 @@ pub fn plan_schema_map<T: Store + ?Sized>(
             table_name,
             assignments,
             selection,
+            access,
         } => {
             dependencies.names.insert(table_name.clone());
 
@@ -46,16 +47,25 @@ pub fn plan_schema_map<T: Store + ?Sized>(
             if let Some(selection) = selection {
                 dependencies.visit_expr(selection)?;
             }
+
+            if let Some(expr) = access.expr() {
+                dependencies.visit_expr(expr)?;
+            }
         }
         StatementPlanKind::Delete {
             table_name,
             selection,
+            access,
         } => {
             dependencies.names.insert(table_name.clone());
             referencing_targets.insert(table_name.clone());
 
             if let Some(selection) = selection {
                 dependencies.visit_expr(selection)?;
+            }
+
+            if let Some(expr) = access.expr() {
+                dependencies.visit_expr(expr)?;
             }
         }
         StatementPlanKind::CreateTable {

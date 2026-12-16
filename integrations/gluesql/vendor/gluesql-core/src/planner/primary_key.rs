@@ -1,7 +1,9 @@
 use {
     self::lookup::PrimaryKeyLookupCandidate,
     super::{
-        PlannerError, context::Context, expr::evaluable::check_expr as check_evaluable,
+        PlannerError,
+        context::Context,
+        expr::{deterministic::is_deterministic, evaluable::check_expr as check_evaluable},
         query::Planner,
     },
     crate::{
@@ -13,7 +15,7 @@ use {
             LimitInputPlan, LimitPlan, NestedLoopJoinInputPlan, NestedLoopJoinPlan,
             OffsetInputPlan, OffsetPlan, ProjectInputPlan, ProjectPlan, QueryPlan, SchemaMap,
             SchemaMapPlan, SchemaPlan, SourcePlan, StatementPlan, StatementPlanKind,
-            TableAccessPlan,
+            TableAccessPlan, TableSourcePlan,
         },
         result::Result,
     },
@@ -30,9 +32,58 @@ pub fn plan(mut statement: StatementPlan) -> Result<StatementPlan> {
     let planner = PrimaryKeyPlanner { schema_map };
     statement.kind = match statement.kind {
         StatementPlanKind::Query(query) => StatementPlanKind::Query(planner.query(None, query)),
+        StatementPlanKind::Update {
+            table_name,
+            assignments,
+            selection,
+            access,
+        } => StatementPlanKind::Update {
+            access: planner.dml_access(&table_name, selection.as_ref(), access),
+            table_name,
+            assignments,
+            selection,
+        },
+        StatementPlanKind::Delete {
+            table_name,
+            selection,
+            access,
+        } => StatementPlanKind::Delete {
+            access: planner.dml_access(&table_name, selection.as_ref(), access),
+            table_name,
+            selection,
+        },
         kind => kind,
     };
     Ok(statement)
+}
+
+/// Finds `key = value` among the conjuncts of `expr`, with a value computed once for the
+/// whole statement: no column, no subquery, and nothing that changes between evaluations.
+fn primary_key_value<'e>(
+    candidate: &PrimaryKeyLookupCandidate,
+    expr: &'e ExprPlan,
+) -> Option<&'e ExprPlan> {
+    match expr {
+        ExprPlan::BinaryOp {
+            left: key,
+            op: BinaryOperator::Eq,
+            right: value,
+        }
+        | ExprPlan::BinaryOp {
+            left: value,
+            op: BinaryOperator::Eq,
+            right: key,
+        } if candidate.contains(key) && check_evaluable(None, value) && is_deterministic(value) => {
+            Some(value)
+        }
+        ExprPlan::BinaryOp {
+            left,
+            op: BinaryOperator::And,
+            right,
+        } => primary_key_value(candidate, left).or_else(|| primary_key_value(candidate, right)),
+        ExprPlan::Nested(expr) => primary_key_value(candidate, expr),
+        _ => None,
+    }
 }
 
 struct PrimaryKeyPlanner<'a> {
@@ -120,6 +171,30 @@ impl<'a> Planner<'a> for PrimaryKeyPlanner<'a> {
 
     fn get_schema(&self, name: &str) -> Option<&'a SchemaPlan> {
         self.schema_map.get(name)
+    }
+}
+
+impl PrimaryKeyPlanner<'_> {
+    /// Reads the rows an UPDATE or DELETE changes by primary key when its WHERE clause pins
+    /// one. The clause is kept whole: the executor still checks it against the row it reads.
+    fn dml_access(
+        &self,
+        table_name: &str,
+        selection: Option<&ExprPlan>,
+        access: TableAccessPlan,
+    ) -> TableAccessPlan {
+        let (TableAccessPlan::FullScan, Some(selection)) = (&access, selection) else {
+            return access;
+        };
+        let input = FilterInputPlan::Source(SourcePlan::Table(TableSourcePlan {
+            name: table_name.to_owned(),
+            alias: None,
+            access: TableAccessPlan::FullScan,
+        }));
+
+        PrimaryKeyLookupCandidate::new(self.schema_map, &input)
+            .and_then(|candidate| primary_key_value(&candidate, selection).cloned())
+            .map_or(access, |expr| TableAccessPlan::PrimaryKey { expr })
     }
 }
 
@@ -1570,6 +1645,87 @@ mod tests {
     }
 
     #[test]
+    fn update_and_delete() {
+        fn dml(kind: StatementPlanKind) -> (Option<ExprPlan>, TableAccessPlan) {
+            match kind {
+                StatementPlanKind::Update {
+                    selection, access, ..
+                }
+                | StatementPlanKind::Delete {
+                    selection, access, ..
+                } => (selection, access),
+                kind => panic!("expected UPDATE or DELETE: {kind:?}"),
+            }
+        }
+
+        let storage = run("
+            CREATE TABLE Player (
+                id INTEGER PRIMARY KEY,
+                name TEXT
+            );
+            CREATE TABLE Log (
+                id INTEGER,
+                name TEXT
+            );
+        ");
+        let access = |sql: &str| {
+            let (selection, access) = dml(plan(&storage, sql).kind);
+            let (unplanned, _) = dml(statement(sql).kind);
+            assert_eq!(selection, unplanned, "WHERE clause is kept whole:\n{sql}");
+
+            access
+        };
+        let primary_key = |sql: &str| TableAccessPlan::PrimaryKey {
+            expr: expr(sql).into(),
+        };
+
+        let test = |sql: &str, expected: TableAccessPlan| {
+            assert_eq!(access(sql), expected, "{sql}");
+        };
+
+        test(
+            "UPDATE Player SET name = 'a' WHERE id = 1",
+            primary_key("1"),
+        );
+        test(
+            "UPDATE Player SET name = 'a' WHERE 1 + 1 = id",
+            primary_key("1 + 1"),
+        );
+        test(
+            "UPDATE Player SET name = 'a' WHERE Player.id = 1",
+            primary_key("1"),
+        );
+        test(
+            "DELETE FROM Player WHERE name = 'a' AND id = 1",
+            primary_key("1"),
+        );
+        test(
+            "DELETE FROM Player WHERE (id = 1) AND name = 'a'",
+            primary_key("1"),
+        );
+        test(
+            "DELETE FROM Player WHERE id = CAST('1' AS INTEGER)",
+            primary_key("CAST('1' AS INTEGER)"),
+        );
+
+        for sql in [
+            "UPDATE Player SET name = 'a'",
+            "DELETE FROM Player",
+            "DELETE FROM Player WHERE id = 1 OR name = 'a'",
+            "DELETE FROM Player WHERE id > 1",
+            "DELETE FROM Player WHERE id = id",
+            "DELETE FROM Player WHERE id = LENGTH(name)",
+            "DELETE FROM Player WHERE Other.id = 1",
+            "DELETE FROM Player WHERE id = (SELECT MAX(id) FROM Player)",
+            "DELETE FROM Player WHERE id = ROUND(RAND() * 10)",
+            "DELETE FROM Player WHERE name = 'a'",
+            "DELETE FROM Log WHERE id = 1",
+        ] {
+            test(sql, TableAccessPlan::FullScan);
+        }
+    }
+
+    #[test]
     fn not_found() {
         let storage = run("
             CREATE TABLE Player (
@@ -1684,15 +1840,14 @@ mod tests {
 
         let sql = "DELETE FROM Player WHERE id = 1;";
         let actual = plan(&storage, sql);
-        let expected = StatementPlan::from(Statement::Delete {
+        let expected = StatementPlanKind::Delete {
             table_name: "Player".to_owned(),
-            selection: Some(Expr::BinaryOp {
-                left: Box::new(Expr::Identifier("id".to_owned())),
-                op: BinaryOperator::Eq,
-                right: Box::new(Expr::Literal(Literal::Number(1.into()))),
-            }),
-        });
-        assert_eq!(actual.kind, expected.kind, "delete statement:\n{sql}");
+            selection: Some(expr("id = 1").into()),
+            access: TableAccessPlan::PrimaryKey {
+                expr: ExprPlan::Literal(Literal::Number(1.into())),
+            },
+        };
+        assert_eq!(actual.kind, expected, "delete statement:\n{sql}");
 
         let sql = "VALUES (1), (2);";
         let actual = plan(&storage, sql);

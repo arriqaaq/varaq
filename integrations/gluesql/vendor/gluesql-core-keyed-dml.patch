@@ -1,0 +1,1052 @@
+diff --git a/src/executor/delete.rs b/src/executor/delete.rs
+index ac76548..61d0f4b 100644
+--- a/src/executor/delete.rs
++++ b/src/executor/delete.rs
+@@ -6,7 +6,7 @@ use {
+     crate::{
+         ast::{BinaryOperator, ForeignKey, ReferentialAction},
+         executor::context::StatementContext,
+-        plan::ExprPlan,
++        plan::{ExprPlan, TableAccessPlan},
+         result::Result,
+         store::{GStore, GStoreMut},
+     },
+@@ -28,6 +28,7 @@ pub fn delete<T: GStore + GStoreMut>(
+     storage: &mut T,
+     stmt_context: StatementContext<'_>,
+     table_name: &str,
++    access: &TableAccessPlan,
+     selection: Option<&ExprPlan>,
+ ) -> Result<Payload> {
+     let columns = Rc::from(fetch_columns(stmt_context, table_name)?);
+@@ -41,7 +42,14 @@ pub fn delete<T: GStore + GStoreMut>(
+         .collect::<Result<Vec<_>>>()?;
+ 
+     let mut keys = Vec::new();
+-    for item in fetch(storage, stmt_context, table_name, columns, selection)? {
++    for item in fetch(
++        storage,
++        stmt_context,
++        table_name,
++        access,
++        columns,
++        selection,
++    )? {
+         let (key, row) = item?;
+ 
+         for (referencing, columns) in &referencings {
+@@ -71,6 +79,7 @@ pub fn delete<T: GStore + GStoreMut>(
+                 storage,
+                 stmt_context,
+                 referencing_table_name,
++                &TableAccessPlan::FullScan,
+                 Rc::clone(columns),
+                 Some(expr),
+             )?;
+diff --git a/src/executor/execute.rs b/src/executor/execute.rs
+index a323777..09b3d0d 100644
+--- a/src/executor/execute.rs
++++ b/src/executor/execute.rs
+@@ -185,6 +185,7 @@ pub fn execute<T: GStore + GStoreMut>(
+             table_name,
+             selection,
+             assignments,
++            access,
+         } => {
+             let SchemaPlan {
+                 column_defs,
+@@ -218,6 +219,7 @@ pub fn execute<T: GStore + GStoreMut>(
+                 storage,
+                 stmt_context,
+                 table_name,
++                access,
+                 all_columns,
+                 selection.as_ref(),
+             )?
+@@ -250,7 +252,14 @@ pub fn execute<T: GStore + GStoreMut>(
+         StatementPlanKind::Delete {
+             table_name,
+             selection,
+-        } => delete(storage, stmt_context, table_name, selection.as_ref()),
++            access,
++        } => delete(
++            storage,
++            stmt_context,
++            table_name,
++            access,
++            selection.as_ref(),
++        ),
+ 
+         //- Selection
+         StatementPlanKind::Query(query) => select::execute(storage, stmt_context, query),
+diff --git a/src/executor/fetch.rs b/src/executor/fetch.rs
+index 5e46bdb..c7eac6b 100644
+--- a/src/executor/fetch.rs
++++ b/src/executor/fetch.rs
+@@ -1,14 +1,17 @@
+ use {
+     super::{
++        QueryError,
+         context::{RowContext, StatementContext},
++        evaluate::evaluate,
+         filter::check_expr,
+     },
+     crate::{
+-        data::{Key, Row, SCHEMALESS_DOC_COLUMN},
++        ast::{DataType, Expr, IndexOperator},
++        data::{Key, Row, SCHEMALESS_DOC_COLUMN, Value},
+         executor::Referencing,
+-        plan::{ExprPlan, SchemaMap},
++        plan::{ExprPlan, IndexPredicatePlan, SchemaMap, TableAccessPlan},
+         result::Result,
+-        store::{GStore, ScanColumns},
++        store::{GStore, RowIter, ScanColumns},
+     },
+     serde::Serialize,
+     std::{borrow::Cow, fmt::Debug, rc::Rc},
+@@ -23,42 +26,150 @@ pub enum FetchError {
+     TableNotFound(String),
+ }
+ 
++/// The rows of `table_name` that `where_clause` accepts, read as `access` says.
+ pub fn fetch<'a, T: GStore>(
+     storage: &'a T,
+     stmt_context: StatementContext<'a>,
+     table_name: &'a str,
++    access: &'a TableAccessPlan,
+     columns: Rc<[String]>,
+     where_clause: Option<&'a ExprPlan>,
+ ) -> Result<KeyedRows<'a>> {
+-    let rows = storage
+-        .scan_data(table_name, ScanColumns::All)?
+-        .filter_map(move |row| {
+-            let (key, values) = match row {
+-                Ok(row) => row,
+-                Err(error) => return Some(Err(error)),
+-            };
+-            let row = Row {
+-                columns: Rc::clone(&columns),
+-                values,
+-            };
+-
+-            match where_clause {
+-                Some(expr) => {
+-                    let context = RowContext::new(table_name, Cow::Borrowed(&row), None);
+-                    let context = Rc::new(context);
+-                    match check_expr(storage, stmt_context, Some(&context), None, expr) {
+-                        Ok(true) => Some(Ok((key, row))),
+-                        Ok(false) => None,
+-                        Err(error) => Some(Err(error)),
+-                    }
++    let rows = read(storage, stmt_context, table_name, access)?.filter_map(move |row| {
++        let (key, values) = match row {
++            Ok(row) => row,
++            Err(error) => return Some(Err(error)),
++        };
++        let row = Row {
++            columns: Rc::clone(&columns),
++            values,
++        };
++
++        match where_clause {
++            Some(expr) => {
++                let context = RowContext::new(table_name, Cow::Borrowed(&row), None);
++                let context = Rc::new(context);
++                match check_expr(storage, stmt_context, Some(&context), None, expr) {
++                    Ok(true) => Some(Ok((key, row))),
++                    Ok(false) => None,
++                    Err(error) => Some(Err(error)),
+                 }
+-                None => Some(Ok((key, row))),
+             }
+-        });
++            None => Some(Ok((key, row))),
++        }
++    });
+ 
+     Ok(Box::new(rows))
+ }
+ 
++/// Reads the rows `access` names: every row, the row with one key, or the rows an index bound
++/// selects.
++///
++/// [`fetch`] checks its WHERE clause against each of them, so they are candidates only, and a
++/// lookup must never miss a row the clause accepts. When it could, every row is read and the
++/// clause decides, as it does without keyed access: when the key does not convert to the primary
++/// key's type, and when an index bound is not of the type of the column the index holds, since
++/// a storage orders index entries of different types apart.
++fn read<'a, T: GStore>(
++    storage: &'a T,
++    stmt_context: StatementContext<'a>,
++    table_name: &'a str,
++    access: &'a TableAccessPlan,
++) -> Result<RowIter<'a>> {
++    match access {
++        TableAccessPlan::PrimaryKey { expr } => {
++            if let Ok(key) = evaluate_primary_key(storage, stmt_context, None, table_name, expr) {
++                let row = storage
++                    .fetch_data(table_name, &key)?
++                    .map(|values| (key, values));
++
++                return Ok(Box::new(row.into_iter().map(Ok)));
++            }
++        }
++        TableAccessPlan::Index {
++            name,
++            asc,
++            predicate,
++        } => {
++            if let Ok(predicate) =
++                evaluate_index_predicate(storage, stmt_context, predicate.as_ref())
++                && predicate.as_ref().is_none_or(|(_, value)| {
++                    indexed_type(stmt_context, table_name, name)
++                        .is_some_and(|data_type| value.validate_type(data_type).is_ok())
++                })
++            {
++                return storage.scan_indexed_data(table_name, name, *asc, predicate);
++            }
++        }
++        TableAccessPlan::FullScan | TableAccessPlan::ProjectedScan { .. } => {}
++    }
++
++    storage.scan_data(table_name, ScanColumns::All)
++}
++
++/// The type of the column `index_name` holds, if it holds a column rather than an expression.
++fn indexed_type<'a>(
++    stmt_context: StatementContext<'a>,
++    table_name: &str,
++    index_name: &str,
++) -> Option<&'a DataType> {
++    let schema = stmt_context.schema_map.get(table_name)?;
++    let index = schema
++        .indexes
++        .iter()
++        .find(|index| index.name == index_name)?;
++    let Expr::Identifier(column) = &index.expr else {
++        return None;
++    };
++
++    schema
++        .column_defs
++        .as_ref()?
++        .iter()
++        .find(|column_def| &column_def.name == column)
++        .map(|column_def| &column_def.data_type)
++}
++
++/// The key `expr` names in `table_name`, converted to the type of its primary key.
++pub(super) fn evaluate_primary_key<'a, 'b: 'a, T: GStore>(
++    storage: &'a T,
++    stmt_context: StatementContext<'a>,
++    context: Option<&Rc<RowContext<'b>>>,
++    table_name: &str,
++    expr: &'a ExprPlan,
++) -> Result<Key> {
++    let schema = stmt_context.schema_map.get(table_name).ok_or_else(|| {
++        QueryError::UnreachableTableSchemaMissingAfterPreparation(table_name.to_owned())
++    })?;
++    let evaluated = evaluate(storage, stmt_context, context, None, expr)?;
++    let column_def = schema
++        .column_defs
++        .as_ref()
++        .and_then(|column_defs| {
++            column_defs
++                .iter()
++                .find(|column_def| column_def.unique.is_some_and(|u| u.is_primary))
++        })
++        .ok_or_else(|| QueryError::PrimaryKeyColumnNotFound(table_name.to_owned()))?;
++    let value = evaluated.try_into_value(&column_def.data_type, column_def.nullable)?;
++
++    Key::try_from(value)
++}
++
++/// The bound an index scan compares its values with, if it has one.
++pub(super) fn evaluate_index_predicate<'a, T: GStore>(
++    storage: &'a T,
++    stmt_context: StatementContext<'a>,
++    predicate: Option<&'a IndexPredicatePlan>,
++) -> Result<Option<(&'a IndexOperator, Value)>> {
++    let Some(predicate) = predicate else {
++        return Ok(None);
++    };
++    let evaluated = evaluate(storage, stmt_context, None, None, &predicate.expr)?;
++
++    Ok(Some((&predicate.operator, evaluated.try_into()?)))
++}
++
+ pub fn fetch_columns(stmt_context: StatementContext<'_>, table_name: &str) -> Result<Vec<String>> {
+     let columns = stmt_context
+         .schema_map
+diff --git a/src/executor/query/source/table.rs b/src/executor/query/source/table.rs
+index e808214..6040b2a 100644
+--- a/src/executor/query/source/table.rs
++++ b/src/executor/query/source/table.rs
+@@ -4,11 +4,10 @@ use {
+         PreparedSource, SourceRows,
+     },
+     crate::{
+-        data::{Key, Row},
++        data::Row,
+         executor::{
+             context::{RowContext, StatementContext},
+-            evaluate::evaluate,
+-            fetch::fetch_columns,
++            fetch::{evaluate_index_predicate, evaluate_primary_key, fetch_columns},
+         },
+         plan::{TableAccessPlan, TableSourcePlan},
+         result::Result,
+@@ -73,27 +72,13 @@ pub(super) fn execute<'a, T: GStore>(
+             })
+         }
+         TableAccessPlan::PrimaryKey { expr } => prepare_source(source, move |evaluation_context| {
+-            let schema = stmt_context.schema_map.get(&table.name).ok_or_else(|| {
+-                QueryError::UnreachableTableSchemaMissingAfterPreparation(table.name.clone())
+-            })?;
+-            let evaluated = evaluate(
++            let key = evaluate_primary_key(
+                 storage,
+                 stmt_context,
+                 evaluation_context.as_ref(),
+-                None,
++                &table.name,
+                 expr,
+             )?;
+-            let column_def = schema
+-                .column_defs
+-                .as_ref()
+-                .and_then(|column_defs| {
+-                    column_defs
+-                        .iter()
+-                        .find(|column_def| column_def.unique.is_some_and(|u| u.is_primary))
+-                })
+-                .ok_or_else(|| QueryError::PrimaryKeyColumnNotFound(table.name.clone()))?;
+-            let value = evaluated.try_into_value(&column_def.data_type, column_def.nullable)?;
+-            let key = Key::try_from(value)?;
+             let row = storage
+                 .fetch_data(&table.name, &key)?
+                 .map(|values| (key, values));
+@@ -105,14 +90,7 @@ pub(super) fn execute<'a, T: GStore>(
+             asc,
+             predicate,
+         } => prepare_source(source, move |_| {
+-            let predicate = match predicate {
+-                Some(predicate) => {
+-                    let evaluated = evaluate(storage, stmt_context, None, None, &predicate.expr)?;
+-
+-                    Some((&predicate.operator, evaluated.try_into()?))
+-                }
+-                None => None,
+-            };
++            let predicate = evaluate_index_predicate(storage, stmt_context, predicate.as_ref())?;
+ 
+             storage.scan_indexed_data(&table.name, name, *asc, predicate)
+         }),
+diff --git a/src/plan/statement.rs b/src/plan/statement.rs
+index 870f0eb..55abe67 100644
+--- a/src/plan/statement.rs
++++ b/src/plan/statement.rs
+@@ -55,10 +55,14 @@ pub enum StatementPlanKind {
+         table_name: String,
+         assignments: Vec<AssignmentPlan>,
+         selection: Option<ExprPlan>,
++        /// How the rows to update are read. `selection` is still checked against each of them.
++        access: TableAccessPlan,
+     },
+     Delete {
+         table_name: String,
+         selection: Option<ExprPlan>,
++        /// How the rows to delete are read. `selection` is still checked against each of them.
++        access: TableAccessPlan,
+     },
+     CreateTable {
+         if_not_exists: bool,
+@@ -132,6 +136,7 @@ impl From<ast::Statement> for StatementPlanKind {
+                 table_name,
+                 assignments: assignments.into_iter().map(Into::into).collect(),
+                 selection: selection.map(Into::into),
++                access: TableAccessPlan::FullScan,
+             },
+             ast::Statement::Delete {
+                 table_name,
+@@ -139,6 +144,7 @@ impl From<ast::Statement> for StatementPlanKind {
+             } => Self::Delete {
+                 table_name,
+                 selection: selection.map(Into::into),
++                access: TableAccessPlan::FullScan,
+             },
+             ast::Statement::CreateTable {
+                 if_not_exists,
+diff --git a/src/plan/statement/query/source/table_access.rs b/src/plan/statement/query/source/table_access.rs
+index 349e3f9..731f988 100644
+--- a/src/plan/statement/query/source/table_access.rs
++++ b/src/plan/statement/query/source/table_access.rs
+@@ -23,3 +23,37 @@ pub enum TableAccessPlan {
+         predicate: Option<IndexPredicatePlan>,
+     },
+ }
++
++impl TableAccessPlan {
++    /// The expression this access evaluates to find its rows: a primary key, or an index bound.
++    pub fn expr(&self) -> Option<&ExprPlan> {
++        match self {
++            Self::PrimaryKey { expr }
++            | Self::Index {
++                predicate: Some(IndexPredicatePlan { expr, .. }),
++                ..
++            } => Some(expr),
++            Self::FullScan
++            | Self::ProjectedScan { .. }
++            | Self::Index {
++                predicate: None, ..
++            } => None,
++        }
++    }
++
++    /// The expression this access evaluates to find its rows: a primary key, or an index bound.
++    pub fn expr_mut(&mut self) -> Option<&mut ExprPlan> {
++        match self {
++            Self::PrimaryKey { expr }
++            | Self::Index {
++                predicate: Some(IndexPredicatePlan { expr, .. }),
++                ..
++            } => Some(expr),
++            Self::FullScan
++            | Self::ProjectedScan { .. }
++            | Self::Index {
++                predicate: None, ..
++            } => None,
++        }
++    }
++}
+diff --git a/src/planner/aggregate.rs b/src/planner/aggregate.rs
+index 135df85..9f822f2 100644
+--- a/src/planner/aggregate.rs
++++ b/src/planner/aggregate.rs
+@@ -25,6 +25,7 @@ pub fn plan(mut statement: StatementPlan) -> StatementPlan {
+         StatementPlanKind::Update {
+             assignments,
+             selection,
++            access,
+             ..
+         } => {
+             for assignment in assignments {
+@@ -33,11 +34,20 @@ pub fn plan(mut statement: StatementPlan) -> StatementPlan {
+             if let Some(expr) = selection {
+                 plan_expr(expr);
+             }
++            if let Some(expr) = access.expr_mut() {
++                plan_expr(expr);
++            }
+         }
+         StatementPlanKind::Delete {
+-            selection: Some(expr),
+-            ..
+-        } => plan_expr(expr),
++            selection, access, ..
++        } => {
++            if let Some(expr) = selection {
++                plan_expr(expr);
++            }
++            if let Some(expr) = access.expr_mut() {
++                plan_expr(expr);
++            }
++        }
+         _ => {}
+     }
+     statement
+@@ -649,6 +659,7 @@ mod tests {
+                 ))),
+             }],
+             selection: None,
++            access: TableAccessPlan::FullScan,
+         }
+         .into();
+         assert_eq!(actual, expected);
+@@ -668,6 +679,7 @@ mod tests {
+                     "SELECT COUNT(*) FROM Source",
+                 )))),
+             }),
++            access: TableAccessPlan::FullScan,
+         }
+         .into();
+         assert_eq!(actual, expected);
+@@ -682,6 +694,7 @@ mod tests {
+                     "SELECT COUNT(*) FROM Source",
+                 )))),
+             }),
++            access: TableAccessPlan::FullScan,
+         }
+         .into();
+         assert_eq!(actual, expected);
+diff --git a/src/planner/custom_function/plan_custom_function_calls.rs b/src/planner/custom_function/plan_custom_function_calls.rs
+index 84a3f9a..a878fac 100644
+--- a/src/planner/custom_function/plan_custom_function_calls.rs
++++ b/src/planner/custom_function/plan_custom_function_calls.rs
+@@ -39,6 +39,7 @@ pub fn plan<T: CustomFunction + ?Sized>(
+         StatementPlanKind::Update {
+             assignments,
+             selection,
++            access,
+             ..
+         } => {
+             for assignment in assignments {
+@@ -47,11 +48,20 @@ pub fn plan<T: CustomFunction + ?Sized>(
+             if let Some(expr) = selection {
+                 planner.visit_expr(expr)?;
+             }
++            if let Some(expr) = access.expr_mut() {
++                planner.visit_expr(expr)?;
++            }
+         }
+         StatementPlanKind::Delete {
+-            selection: Some(expr),
+-            ..
+-        } => planner.visit_expr(expr)?,
++            selection, access, ..
++        } => {
++            if let Some(expr) = selection {
++                planner.visit_expr(expr)?;
++            }
++            if let Some(expr) = access.expr_mut() {
++                planner.visit_expr(expr)?;
++            }
++        }
+         _ => {}
+     }
+ 
+diff --git a/src/planner/index.rs b/src/planner/index.rs
+index 2d9306c..ca28b3d 100644
+--- a/src/planner/index.rs
++++ b/src/planner/index.rs
+@@ -13,7 +13,7 @@ use {
+             FilterPlan, IndexPredicatePlan, LimitInputPlan, LimitPlan, OffsetInputPlan, OffsetPlan,
+             OrderByExprPlan, ProjectInputPlan, ProjectPlan, QueryPlan, SchemaMap, SchemaMapPlan,
+             SchemaPlan, SelectOrderByPlan, SourcePlan, StatementPlan, StatementPlanKind,
+-            TableAccessPlan, plan_scalar_expr,
++            TableAccessPlan, TableSourcePlan, plan_scalar_expr,
+         },
+         result::Result,
+     },
+@@ -28,6 +28,26 @@ pub fn plan(mut statement: StatementPlan) -> Result<StatementPlan> {
+     let planner = IndexPlanner { schema_map };
+     statement.kind = match statement.kind {
+         StatementPlanKind::Query(query) => StatementPlanKind::Query(planner.query(None, query)),
++        StatementPlanKind::Update {
++            table_name,
++            assignments,
++            selection,
++            access,
++        } => StatementPlanKind::Update {
++            access: planner.dml_access(&table_name, selection.as_ref(), access),
++            table_name,
++            assignments,
++            selection,
++        },
++        StatementPlanKind::Delete {
++            table_name,
++            selection,
++            access,
++        } => StatementPlanKind::Delete {
++            access: planner.dml_access(&table_name, selection.as_ref(), access),
++            table_name,
++            selection,
++        },
+         kind => kind,
+     };
+     Ok(statement)
+@@ -464,6 +484,31 @@ impl<'a> IndexPlanner<'a> {
+         }
+     }
+ 
++    /// Reads the rows an UPDATE or DELETE changes through an index when its WHERE clause bounds
++    /// one, as a SELECT with that clause would. The clause is kept whole: the executor still
++    /// checks it against every row the index returns.
++    fn dml_access(
++        &self,
++        table_name: &str,
++        selection: Option<&ExprPlan>,
++        access: TableAccessPlan,
++    ) -> TableAccessPlan {
++        let (TableAccessPlan::FullScan, Some(selection)) = (&access, selection) else {
++            return access;
++        };
++        let mut source = SourcePlan::Table(TableSourcePlan {
++            name: table_name.to_owned(),
++            alias: None,
++            access,
++        });
++        self.source(None, &mut source, Some(selection.clone()), Vec::new());
++
++        match source {
++            SourcePlan::Table(table) => table.access,
++            _ => TableAccessPlan::FullScan,
++        }
++    }
++
+     fn indexes(&self, relation: &SourcePlan) -> Option<Indexes<'_>> {
+         match relation {
+             SourcePlan::Table(table) => self
+@@ -676,6 +721,83 @@ CREATE TABLE Other (other_id INTEGER);
+         assert_eq!(actual, expected);
+     }
+ 
++    #[test]
++    fn update_and_delete() {
++        use crate::{
++            ast::{IndexOperator, Literal},
++            data::Value,
++            plan::{ExprPlan, IndexPredicatePlan, StatementPlanKind, TableAccessPlan},
++            planner::plan_primary_key,
++        };
++
++        let storage = run("
++CREATE TABLE Test (id INTEGER, flag BOOLEAN, name TEXT);
++CREATE INDEX idx_id ON Test (id);
++CREATE INDEX idx_flag ON Test (flag);
++CREATE TABLE Other (other_id INTEGER);
++CREATE TABLE Keyed (id INTEGER PRIMARY KEY, n INTEGER);
++CREATE INDEX idx_n ON Keyed (n);
++");
++        let access = |sql: &str| {
++            let parsed = parse(sql).expect(sql).into_iter().next().unwrap();
++            let statement = StatementPlan::from(translate(&parsed).unwrap());
++            let statement = plan_schema_map(&storage, statement).unwrap();
++            let statement = plan(plan_primary_key(statement).unwrap()).unwrap();
++
++            match statement.kind {
++                StatementPlanKind::Update { access, .. }
++                | StatementPlanKind::Delete { access, .. } => access,
++                kind => panic!("expected UPDATE or DELETE: {kind:?}"),
++            }
++        };
++        let index = |name: &str, operator: IndexOperator, expr: ExprPlan| TableAccessPlan::Index {
++            name: name.to_owned(),
++            asc: None,
++            predicate: Some(IndexPredicatePlan { operator, expr }),
++        };
++        let num = |n: i64| ExprPlan::Literal(Literal::Number(n.into()));
++
++        let test = |sql: &str, expected: TableAccessPlan| {
++            assert_eq!(access(sql), expected, "{sql}");
++        };
++
++        test(
++            "UPDATE Test SET name = 'a' WHERE id = 1",
++            index("idx_id", IndexOperator::Eq, num(1)),
++        );
++        test(
++            "DELETE FROM Test WHERE id > 1 AND name = 'a'",
++            index("idx_id", IndexOperator::Gt, num(1)),
++        );
++        test(
++            "DELETE FROM Test WHERE name = 'a' AND 1 < id",
++            index("idx_id", IndexOperator::Gt, num(1)),
++        );
++        test(
++            "UPDATE Test SET name = 'a' WHERE flag IS NULL",
++            index("idx_flag", IndexOperator::Eq, ExprPlan::Value(Value::Null)),
++        );
++        test(
++            "UPDATE Keyed SET n = 1 WHERE n = 2 AND id = 3",
++            TableAccessPlan::PrimaryKey { expr: num(3) },
++        );
++        test(
++            "UPDATE Keyed SET n = 1 WHERE n = 2",
++            index("idx_n", IndexOperator::Eq, num(2)),
++        );
++
++        for sql in [
++            "UPDATE Test SET name = 'a'",
++            "DELETE FROM Test WHERE id = 1 OR name = 'a'",
++            "DELETE FROM Test WHERE id = NULL",
++            "DELETE FROM Test WHERE id = LENGTH(name)",
++            "DELETE FROM Test WHERE name = 'a'",
++            "DELETE FROM Other WHERE other_id = 1",
++        ] {
++            test(sql, TableAccessPlan::FullScan);
++        }
++    }
++
+     #[test]
+     fn index_planning_scenarios() {
+         let storage = storage_with_indexes();
+diff --git a/src/planner/primary_key.rs b/src/planner/primary_key.rs
+index 5f2f80f..2d52765 100644
+--- a/src/planner/primary_key.rs
++++ b/src/planner/primary_key.rs
+@@ -1,7 +1,9 @@
+ use {
+     self::lookup::PrimaryKeyLookupCandidate,
+     super::{
+-        PlannerError, context::Context, expr::evaluable::check_expr as check_evaluable,
++        PlannerError,
++        context::Context,
++        expr::{deterministic::is_deterministic, evaluable::check_expr as check_evaluable},
+         query::Planner,
+     },
+     crate::{
+@@ -13,7 +15,7 @@ use {
+             LimitInputPlan, LimitPlan, NestedLoopJoinInputPlan, NestedLoopJoinPlan,
+             OffsetInputPlan, OffsetPlan, ProjectInputPlan, ProjectPlan, QueryPlan, SchemaMap,
+             SchemaMapPlan, SchemaPlan, SourcePlan, StatementPlan, StatementPlanKind,
+-            TableAccessPlan,
++            TableAccessPlan, TableSourcePlan,
+         },
+         result::Result,
+     },
+@@ -30,11 +32,60 @@ pub fn plan(mut statement: StatementPlan) -> Result<StatementPlan> {
+     let planner = PrimaryKeyPlanner { schema_map };
+     statement.kind = match statement.kind {
+         StatementPlanKind::Query(query) => StatementPlanKind::Query(planner.query(None, query)),
++        StatementPlanKind::Update {
++            table_name,
++            assignments,
++            selection,
++            access,
++        } => StatementPlanKind::Update {
++            access: planner.dml_access(&table_name, selection.as_ref(), access),
++            table_name,
++            assignments,
++            selection,
++        },
++        StatementPlanKind::Delete {
++            table_name,
++            selection,
++            access,
++        } => StatementPlanKind::Delete {
++            access: planner.dml_access(&table_name, selection.as_ref(), access),
++            table_name,
++            selection,
++        },
+         kind => kind,
+     };
+     Ok(statement)
+ }
+ 
++/// Finds `key = value` among the conjuncts of `expr`, with a value computed once for the
++/// whole statement: no column, no subquery, and nothing that changes between evaluations.
++fn primary_key_value<'e>(
++    candidate: &PrimaryKeyLookupCandidate,
++    expr: &'e ExprPlan,
++) -> Option<&'e ExprPlan> {
++    match expr {
++        ExprPlan::BinaryOp {
++            left: key,
++            op: BinaryOperator::Eq,
++            right: value,
++        }
++        | ExprPlan::BinaryOp {
++            left: value,
++            op: BinaryOperator::Eq,
++            right: key,
++        } if candidate.contains(key) && check_evaluable(None, value) && is_deterministic(value) => {
++            Some(value)
++        }
++        ExprPlan::BinaryOp {
++            left,
++            op: BinaryOperator::And,
++            right,
++        } => primary_key_value(candidate, left).or_else(|| primary_key_value(candidate, right)),
++        ExprPlan::Nested(expr) => primary_key_value(candidate, expr),
++        _ => None,
++    }
++}
++
+ struct PrimaryKeyPlanner<'a> {
+     schema_map: &'a SchemaMap,
+ }
+@@ -123,6 +174,30 @@ impl<'a> Planner<'a> for PrimaryKeyPlanner<'a> {
+     }
+ }
+ 
++impl PrimaryKeyPlanner<'_> {
++    /// Reads the rows an UPDATE or DELETE changes by primary key when its WHERE clause pins
++    /// one. The clause is kept whole: the executor still checks it against the row it reads.
++    fn dml_access(
++        &self,
++        table_name: &str,
++        selection: Option<&ExprPlan>,
++        access: TableAccessPlan,
++    ) -> TableAccessPlan {
++        let (TableAccessPlan::FullScan, Some(selection)) = (&access, selection) else {
++            return access;
++        };
++        let input = FilterInputPlan::Source(SourcePlan::Table(TableSourcePlan {
++            name: table_name.to_owned(),
++            alias: None,
++            access: TableAccessPlan::FullScan,
++        }));
++
++        PrimaryKeyLookupCandidate::new(self.schema_map, &input)
++            .and_then(|candidate| primary_key_value(&candidate, selection).cloned())
++            .map_or(access, |expr| TableAccessPlan::PrimaryKey { expr })
++    }
++}
++
+ enum PrimaryKey {
+     Found {
+         access: TableAccessPlan,
+@@ -1569,6 +1644,87 @@ mod tests {
+         assert_eq!(actual.kind, statement.kind);
+     }
+ 
++    #[test]
++    fn update_and_delete() {
++        fn dml(kind: StatementPlanKind) -> (Option<ExprPlan>, TableAccessPlan) {
++            match kind {
++                StatementPlanKind::Update {
++                    selection, access, ..
++                }
++                | StatementPlanKind::Delete {
++                    selection, access, ..
++                } => (selection, access),
++                kind => panic!("expected UPDATE or DELETE: {kind:?}"),
++            }
++        }
++
++        let storage = run("
++            CREATE TABLE Player (
++                id INTEGER PRIMARY KEY,
++                name TEXT
++            );
++            CREATE TABLE Log (
++                id INTEGER,
++                name TEXT
++            );
++        ");
++        let access = |sql: &str| {
++            let (selection, access) = dml(plan(&storage, sql).kind);
++            let (unplanned, _) = dml(statement(sql).kind);
++            assert_eq!(selection, unplanned, "WHERE clause is kept whole:\n{sql}");
++
++            access
++        };
++        let primary_key = |sql: &str| TableAccessPlan::PrimaryKey {
++            expr: expr(sql).into(),
++        };
++
++        let test = |sql: &str, expected: TableAccessPlan| {
++            assert_eq!(access(sql), expected, "{sql}");
++        };
++
++        test(
++            "UPDATE Player SET name = 'a' WHERE id = 1",
++            primary_key("1"),
++        );
++        test(
++            "UPDATE Player SET name = 'a' WHERE 1 + 1 = id",
++            primary_key("1 + 1"),
++        );
++        test(
++            "UPDATE Player SET name = 'a' WHERE Player.id = 1",
++            primary_key("1"),
++        );
++        test(
++            "DELETE FROM Player WHERE name = 'a' AND id = 1",
++            primary_key("1"),
++        );
++        test(
++            "DELETE FROM Player WHERE (id = 1) AND name = 'a'",
++            primary_key("1"),
++        );
++        test(
++            "DELETE FROM Player WHERE id = CAST('1' AS INTEGER)",
++            primary_key("CAST('1' AS INTEGER)"),
++        );
++
++        for sql in [
++            "UPDATE Player SET name = 'a'",
++            "DELETE FROM Player",
++            "DELETE FROM Player WHERE id = 1 OR name = 'a'",
++            "DELETE FROM Player WHERE id > 1",
++            "DELETE FROM Player WHERE id = id",
++            "DELETE FROM Player WHERE id = LENGTH(name)",
++            "DELETE FROM Player WHERE Other.id = 1",
++            "DELETE FROM Player WHERE id = (SELECT MAX(id) FROM Player)",
++            "DELETE FROM Player WHERE id = ROUND(RAND() * 10)",
++            "DELETE FROM Player WHERE name = 'a'",
++            "DELETE FROM Log WHERE id = 1",
++        ] {
++            test(sql, TableAccessPlan::FullScan);
++        }
++    }
++
+     #[test]
+     fn not_found() {
+         let storage = run("
+@@ -1684,15 +1840,14 @@ mod tests {
+ 
+         let sql = "DELETE FROM Player WHERE id = 1;";
+         let actual = plan(&storage, sql);
+-        let expected = StatementPlan::from(Statement::Delete {
++        let expected = StatementPlanKind::Delete {
+             table_name: "Player".to_owned(),
+-            selection: Some(Expr::BinaryOp {
+-                left: Box::new(Expr::Identifier("id".to_owned())),
+-                op: BinaryOperator::Eq,
+-                right: Box::new(Expr::Literal(Literal::Number(1.into()))),
+-            }),
+-        });
+-        assert_eq!(actual.kind, expected.kind, "delete statement:\n{sql}");
++            selection: Some(expr("id = 1").into()),
++            access: TableAccessPlan::PrimaryKey {
++                expr: ExprPlan::Literal(Literal::Number(1.into())),
++            },
++        };
++        assert_eq!(actual.kind, expected, "delete statement:\n{sql}");
+ 
+         let sql = "VALUES (1), (2);";
+         let actual = plan(&storage, sql);
+diff --git a/src/planner/scan_columns.rs b/src/planner/scan_columns.rs
+index 86ea95b..b186e67 100644
+--- a/src/planner/scan_columns.rs
++++ b/src/planner/scan_columns.rs
+@@ -79,6 +79,7 @@ impl ScanColumnsPlanner<'_> {
+             StatementPlanKind::Update {
+                 assignments,
+                 selection,
++                access,
+                 ..
+             } => {
+                 for assignment in assignments {
+@@ -87,12 +88,19 @@ impl ScanColumnsPlanner<'_> {
+                 if let Some(expr) = selection {
+                     self.visit_expr(expr).unwrap();
+                 }
++                if let Some(expr) = access.expr_mut() {
++                    self.visit_expr(expr).unwrap();
++                }
+             }
+             StatementPlanKind::Delete {
+-                selection: Some(expr),
+-                ..
++                selection, access, ..
+             } => {
+-                self.visit_expr(expr).unwrap();
++                if let Some(expr) = selection {
++                    self.visit_expr(expr).unwrap();
++                }
++                if let Some(expr) = access.expr_mut() {
++                    self.visit_expr(expr).unwrap();
++                }
+             }
+             _ => {}
+         }
+diff --git a/src/planner/schema.rs b/src/planner/schema.rs
+index 327a5cf..3facb16 100644
+--- a/src/planner/schema.rs
++++ b/src/planner/schema.rs
+@@ -36,6 +36,7 @@ pub fn plan_schema_map<T: Store + ?Sized>(
+             table_name,
+             assignments,
+             selection,
++            access,
+         } => {
+             dependencies.names.insert(table_name.clone());
+ 
+@@ -46,10 +47,15 @@ pub fn plan_schema_map<T: Store + ?Sized>(
+             if let Some(selection) = selection {
+                 dependencies.visit_expr(selection)?;
+             }
++
++            if let Some(expr) = access.expr() {
++                dependencies.visit_expr(expr)?;
++            }
+         }
+         StatementPlanKind::Delete {
+             table_name,
+             selection,
++            access,
+         } => {
+             dependencies.names.insert(table_name.clone());
+             referencing_targets.insert(table_name.clone());
+@@ -57,6 +63,10 @@ pub fn plan_schema_map<T: Store + ?Sized>(
+             if let Some(selection) = selection {
+                 dependencies.visit_expr(selection)?;
+             }
++
++            if let Some(expr) = access.expr() {
++                dependencies.visit_expr(expr)?;
++            }
+         }
+         StatementPlanKind::CreateTable {
+             name,
+diff --git a/src/planner/schemaless.rs b/src/planner/schemaless.rs
+index 9ba5df5..2aa4a0c 100644
+--- a/src/planner/schemaless.rs
++++ b/src/planner/schemaless.rs
+@@ -50,6 +50,7 @@ fn transform_statement(schema_map: &SchemaMap, kind: &mut StatementPlanKind) {
+             table_name,
+             assignments,
+             selection,
++            access,
+         } => {
+             let table_is_schemaless = is_schemaless_table(schema_map, table_name);
+ 
+@@ -62,18 +63,19 @@ fn transform_statement(schema_map: &SchemaMap, kind: &mut StatementPlanKind) {
+                 );
+             }
+ 
+-            if let Some(selection) = selection {
+-                transform_single_table_expr(schema_map, selection, table_name, table_is_schemaless);
++            for expr in selection.iter_mut().chain(access.expr_mut()) {
++                transform_single_table_expr(schema_map, expr, table_name, table_is_schemaless);
+             }
+         }
+         StatementPlanKind::Delete {
+             table_name,
+             selection,
++            access,
+         } => {
+             let table_is_schemaless = is_schemaless_table(schema_map, table_name);
+ 
+-            if let Some(selection) = selection {
+-                transform_single_table_expr(schema_map, selection, table_name, table_is_schemaless);
++            for expr in selection.iter_mut().chain(access.expr_mut()) {
++                transform_single_table_expr(schema_map, expr, table_name, table_is_schemaless);
+             }
+         }
+         StatementPlanKind::CreateTable {
+diff --git a/src/query_builder/delete.rs b/src/query_builder/delete.rs
+index 2ae96eb..f94782d 100644
+--- a/src/query_builder/delete.rs
++++ b/src/query_builder/delete.rs
+@@ -1,7 +1,7 @@
+ use {
+     super::{Build, ExprNode},
+     crate::{
+-        plan::{StatementPlan, StatementPlanKind},
++        plan::{StatementPlan, StatementPlanKind, TableAccessPlan},
+         result::Result,
+     },
+ };
+@@ -39,6 +39,7 @@ impl Build for DeleteNode<'_> {
+         Ok(StatementPlanKind::Delete {
+             table_name,
+             selection,
++            access: TableAccessPlan::FullScan,
+         }
+         .into())
+     }
+diff --git a/src/query_builder/update.rs b/src/query_builder/update.rs
+index e5a5e1e..a6cb935 100644
+--- a/src/query_builder/update.rs
++++ b/src/query_builder/update.rs
+@@ -1,7 +1,7 @@
+ use {
+     super::{AssignmentNode, Build, ExprNode},
+     crate::{
+-        plan::{AssignmentPlan, StatementPlan, StatementPlanKind},
++        plan::{AssignmentPlan, StatementPlan, StatementPlanKind, TableAccessPlan},
+         result::Result,
+     },
+ };
+@@ -92,6 +92,7 @@ impl Build for UpdateSetNode<'_> {
+             table_name,
+             assignments,
+             selection,
++            access: TableAccessPlan::FullScan,
+         }
+         .into())
+     }

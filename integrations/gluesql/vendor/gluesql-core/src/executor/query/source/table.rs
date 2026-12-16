@@ -4,11 +4,10 @@ use {
         PreparedSource, SourceRows,
     },
     crate::{
-        data::{Key, Row},
+        data::Row,
         executor::{
             context::{RowContext, StatementContext},
-            evaluate::evaluate,
-            fetch::fetch_columns,
+            fetch::{evaluate_index_predicate, evaluate_primary_key, fetch_columns},
         },
         plan::{TableAccessPlan, TableSourcePlan},
         result::Result,
@@ -73,27 +72,13 @@ pub(super) fn execute<'a, T: GStore>(
             })
         }
         TableAccessPlan::PrimaryKey { expr } => prepare_source(source, move |evaluation_context| {
-            let schema = stmt_context.schema_map.get(&table.name).ok_or_else(|| {
-                QueryError::UnreachableTableSchemaMissingAfterPreparation(table.name.clone())
-            })?;
-            let evaluated = evaluate(
+            let key = evaluate_primary_key(
                 storage,
                 stmt_context,
                 evaluation_context.as_ref(),
-                None,
+                &table.name,
                 expr,
             )?;
-            let column_def = schema
-                .column_defs
-                .as_ref()
-                .and_then(|column_defs| {
-                    column_defs
-                        .iter()
-                        .find(|column_def| column_def.unique.is_some_and(|u| u.is_primary))
-                })
-                .ok_or_else(|| QueryError::PrimaryKeyColumnNotFound(table.name.clone()))?;
-            let value = evaluated.try_into_value(&column_def.data_type, column_def.nullable)?;
-            let key = Key::try_from(value)?;
             let row = storage
                 .fetch_data(&table.name, &key)?
                 .map(|values| (key, values));
@@ -105,14 +90,7 @@ pub(super) fn execute<'a, T: GStore>(
             asc,
             predicate,
         } => prepare_source(source, move |_| {
-            let predicate = match predicate {
-                Some(predicate) => {
-                    let evaluated = evaluate(storage, stmt_context, None, None, &predicate.expr)?;
-
-                    Some((&predicate.operator, evaluated.try_into()?))
-                }
-                None => None,
-            };
+            let predicate = evaluate_index_predicate(storage, stmt_context, predicate.as_ref())?;
 
             storage.scan_indexed_data(&table.name, name, *asc, predicate)
         }),

@@ -59,8 +59,10 @@ that keeps a second process out.
 These come from GlueSQL's executor and planner, not from this storage, and they dominate the
 numbers in [`../gluesql-bench`](../gluesql-bench/RESULTS.md):
 
-- `UPDATE` and `DELETE` read the whole table and filter it, whatever the `WHERE` names; only
-  `SELECT` turns `WHERE id = ...` on the primary key into a lookup.
+- `UPDATE` and `DELETE` read rows by primary key or through an index when the `WHERE` allows, as
+  `SELECT` does. Released GlueSQL reads the whole table for them whatever the `WHERE` names; this
+  crate builds on a copy of GlueSQL's core with that changed, described in
+  [`vendor/README.md`](vendor/README.md).
 - A `UNIQUE` column that is not the primary key is checked by reading the whole table on every
   insert.
 - Primary keys and indexes are one column each; there are no composite keys.
@@ -70,5 +72,6 @@ numbers in [`../gluesql-bench`](../gluesql-bench/RESULTS.md):
 ## Tests
 
 ```sh
-cargo test                            # GlueSQL's suite in memory and over files, and tests/semantics.rs
+cargo test                            # GlueSQL's suite in memory and over files, tests/semantics.rs,
+                                      # and tests/keyed_dml.rs for the change to GlueSQL's core
 ```

@@ -1,7 +1,7 @@
 use {
     super::{AssignmentNode, Build, ExprNode},
     crate::{
-        plan::{AssignmentPlan, StatementPlan, StatementPlanKind},
+        plan::{AssignmentPlan, StatementPlan, StatementPlanKind, TableAccessPlan},
         result::Result,
     },
 };
@@ -92,6 +92,7 @@ impl Build for UpdateSetNode<'_> {
             table_name,
             assignments,
             selection,
+            access: TableAccessPlan::FullScan,
         }
         .into())
     }

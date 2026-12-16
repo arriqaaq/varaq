@@ -13,7 +13,7 @@ use {
             FilterPlan, IndexPredicatePlan, LimitInputPlan, LimitPlan, OffsetInputPlan, OffsetPlan,
             OrderByExprPlan, ProjectInputPlan, ProjectPlan, QueryPlan, SchemaMap, SchemaMapPlan,
             SchemaPlan, SelectOrderByPlan, SourcePlan, StatementPlan, StatementPlanKind,
-            TableAccessPlan, plan_scalar_expr,
+            TableAccessPlan, TableSourcePlan, plan_scalar_expr,
         },
         result::Result,
     },
@@ -28,6 +28,26 @@ pub fn plan(mut statement: StatementPlan) -> Result<StatementPlan> {
     let planner = IndexPlanner { schema_map };
     statement.kind = match statement.kind {
         StatementPlanKind::Query(query) => StatementPlanKind::Query(planner.query(None, query)),
+        StatementPlanKind::Update {
+            table_name,
+            assignments,
+            selection,
+            access,
+        } => StatementPlanKind::Update {
+            access: planner.dml_access(&table_name, selection.as_ref(), access),
+            table_name,
+            assignments,
+            selection,
+        },
+        StatementPlanKind::Delete {
+            table_name,
+            selection,
+            access,
+        } => StatementPlanKind::Delete {
+            access: planner.dml_access(&table_name, selection.as_ref(), access),
+            table_name,
+            selection,
+        },
         kind => kind,
     };
     Ok(statement)
@@ -464,6 +484,31 @@ impl<'a> IndexPlanner<'a> {
         }
     }
 
+    /// Reads the rows an UPDATE or DELETE changes through an index when its WHERE clause bounds
+    /// one, as a SELECT with that clause would. The clause is kept whole: the executor still
+    /// checks it against every row the index returns.
+    fn dml_access(
+        &self,
+        table_name: &str,
+        selection: Option<&ExprPlan>,
+        access: TableAccessPlan,
+    ) -> TableAccessPlan {
+        let (TableAccessPlan::FullScan, Some(selection)) = (&access, selection) else {
+            return access;
+        };
+        let mut source = SourcePlan::Table(TableSourcePlan {
+            name: table_name.to_owned(),
+            alias: None,
+            access,
+        });
+        self.source(None, &mut source, Some(selection.clone()), Vec::new());
+
+        match source {
+            SourcePlan::Table(table) => table.access,
+            _ => TableAccessPlan::FullScan,
+        }
+    }
+
     fn indexes(&self, relation: &SourcePlan) -> Option<Indexes<'_>> {
         match relation {
             SourcePlan::Table(table) => self
@@ -674,6 +719,83 @@ CREATE TABLE Other (other_id INTEGER);
         let actual = plan(input);
         let expected = Err(PlannerError::UnplannedSchemaMap.into());
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn update_and_delete() {
+        use crate::{
+            ast::{IndexOperator, Literal},
+            data::Value,
+            plan::{ExprPlan, IndexPredicatePlan, StatementPlanKind, TableAccessPlan},
+            planner::plan_primary_key,
+        };
+
+        let storage = run("
+CREATE TABLE Test (id INTEGER, flag BOOLEAN, name TEXT);
+CREATE INDEX idx_id ON Test (id);
+CREATE INDEX idx_flag ON Test (flag);
+CREATE TABLE Other (other_id INTEGER);
+CREATE TABLE Keyed (id INTEGER PRIMARY KEY, n INTEGER);
+CREATE INDEX idx_n ON Keyed (n);
+");
+        let access = |sql: &str| {
+            let parsed = parse(sql).expect(sql).into_iter().next().unwrap();
+            let statement = StatementPlan::from(translate(&parsed).unwrap());
+            let statement = plan_schema_map(&storage, statement).unwrap();
+            let statement = plan(plan_primary_key(statement).unwrap()).unwrap();
+
+            match statement.kind {
+                StatementPlanKind::Update { access, .. }
+                | StatementPlanKind::Delete { access, .. } => access,
+                kind => panic!("expected UPDATE or DELETE: {kind:?}"),
+            }
+        };
+        let index = |name: &str, operator: IndexOperator, expr: ExprPlan| TableAccessPlan::Index {
+            name: name.to_owned(),
+            asc: None,
+            predicate: Some(IndexPredicatePlan { operator, expr }),
+        };
+        let num = |n: i64| ExprPlan::Literal(Literal::Number(n.into()));
+
+        let test = |sql: &str, expected: TableAccessPlan| {
+            assert_eq!(access(sql), expected, "{sql}");
+        };
+
+        test(
+            "UPDATE Test SET name = 'a' WHERE id = 1",
+            index("idx_id", IndexOperator::Eq, num(1)),
+        );
+        test(
+            "DELETE FROM Test WHERE id > 1 AND name = 'a'",
+            index("idx_id", IndexOperator::Gt, num(1)),
+        );
+        test(
+            "DELETE FROM Test WHERE name = 'a' AND 1 < id",
+            index("idx_id", IndexOperator::Gt, num(1)),
+        );
+        test(
+            "UPDATE Test SET name = 'a' WHERE flag IS NULL",
+            index("idx_flag", IndexOperator::Eq, ExprPlan::Value(Value::Null)),
+        );
+        test(
+            "UPDATE Keyed SET n = 1 WHERE n = 2 AND id = 3",
+            TableAccessPlan::PrimaryKey { expr: num(3) },
+        );
+        test(
+            "UPDATE Keyed SET n = 1 WHERE n = 2",
+            index("idx_n", IndexOperator::Eq, num(2)),
+        );
+
+        for sql in [
+            "UPDATE Test SET name = 'a'",
+            "DELETE FROM Test WHERE id = 1 OR name = 'a'",
+            "DELETE FROM Test WHERE id = NULL",
+            "DELETE FROM Test WHERE id = LENGTH(name)",
+            "DELETE FROM Test WHERE name = 'a'",
+            "DELETE FROM Other WHERE other_id = 1",
+        ] {
+            test(sql, TableAccessPlan::FullScan);
+        }
     }
 
     #[test]

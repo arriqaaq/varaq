@@ -39,6 +39,7 @@ pub fn plan<T: CustomFunction + ?Sized>(
         StatementPlanKind::Update {
             assignments,
             selection,
+            access,
             ..
         } => {
             for assignment in assignments {
@@ -47,11 +48,20 @@ pub fn plan<T: CustomFunction + ?Sized>(
             if let Some(expr) = selection {
                 planner.visit_expr(expr)?;
             }
+            if let Some(expr) = access.expr_mut() {
+                planner.visit_expr(expr)?;
+            }
         }
         StatementPlanKind::Delete {
-            selection: Some(expr),
-            ..
-        } => planner.visit_expr(expr)?,
+            selection, access, ..
+        } => {
+            if let Some(expr) = selection {
+                planner.visit_expr(expr)?;
+            }
+            if let Some(expr) = access.expr_mut() {
+                planner.visit_expr(expr)?;
+            }
+        }
         _ => {}
     }
 
