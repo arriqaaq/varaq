@@ -38,6 +38,10 @@ unexpected_cfgs   = { level = "warn", check-cfg = [
     "cfg(rp_off_hintsearch)",
     "cfg(rp_off_fasthash)",
     "cfg(rp_off_placehome)",
+    "cfg(rp_off_searchcheck)",
+    "cfg(rp_off_stamp)",
+    "cfg(rp_off_leafslot)",
+    "cfg(rp_off_rootcheck)",
 ] }
 unreachable_pub   = "warn"
 rust_2018_idioms  = { level = "warn", priority = -1 }

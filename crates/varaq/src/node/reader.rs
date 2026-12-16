@@ -217,6 +217,18 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
     #[cfg_attr(not(rp_off_lbinline), inline(always))]
     #[allow(clippy::inline_always)]
     pub fn lower_bound_counted(&self, key: &[u8]) -> Optimistic<(usize, bool, usize)> {
+        let (at, found, n, _) = self.lower_bound_slot(key)?;
+        Ok((at, found, n))
+    }
+    /// `lower_bound_counted`, and on a hit found by the latch-read search the slot it decoded
+    /// to compare the key, so a leaf read does not decode it again (None otherwise, and under
+    /// rp_off_leafslot).
+    #[cfg_attr(not(rp_off_lbinline), inline(always))]
+    #[allow(clippy::inline_always, clippy::type_complexity)]
+    pub fn lower_bound_slot(
+        &self,
+        key: &[u8],
+    ) -> Optimistic<(usize, bool, usize, Option<(usize, usize, usize, u32, u16)>)> {
         use crate::node::slot_layout::HEAD;
         let (n, p) = self.count_and_prefix()?;
         if n * SLOT_BYTES + HEADER_BYTES > W * 8 {
@@ -225,8 +237,8 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
         if key.len() < p {
             let (lo_at, _) = self.fence(offsets::LOWER_FENCE)?;
             return Ok(match self.cmp_bytes(lo_at, key.len(), key)? {
-                Ordering::Less => (n, false, n),
-                Ordering::Equal | Ordering::Greater => (0, false, n),
+                Ordering::Less => (n, false, n, None),
+                Ordering::Equal | Ordering::Greater => (0, false, n, None),
             });
         }
         let suffix = &key[p..];
@@ -264,19 +276,21 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
                 let head_at = offsets::DATA + mid * SLOT_BYTES + HEAD.0;
                 #[allow(clippy::cast_possible_truncation)]
                 let slot_head = (latch.word_or_zero(head_at / 8) >> ((head_at % 8) * 8)) as u32;
-                let order = if slot_head == head {
-                    let (at, key_len, _, _, _) = self.slot(mid)?;
-                    self.cmp_key_past_head(at, key_len, suffix, wide)?
+                let (order, decoded) = if slot_head == head {
+                    let decoded = self.slot(mid)?;
+                    (self.cmp_key_past_head(decoded.0, decoded.1, suffix, wide)?, Some(decoded))
                 } else {
-                    slot_head.cmp(&head)
+                    (slot_head.cmp(&head), None)
                 };
                 match order {
                     Ordering::Less => low = mid + 1,
                     Ordering::Greater => high = mid,
-                    Ordering::Equal => return Ok((mid, true, n)),
+                    Ordering::Equal => {
+                        return Ok((mid, true, n, decoded.filter(|_| !cfg!(rp_off_leafslot))));
+                    }
                 }
             }
-            return Ok((low, false, n));
+            return Ok((low, false, n, None));
         }
         let (at, found) = crate::calc::lower_bound_by(width, |off| {
             let mid = lo + off;
@@ -291,7 +305,7 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
                 other => other,
             })
         })?;
-        Ok((lo + at, found, n))
+        Ok((lo + at, found, n, None))
     }
     /// The slot count and prefix length, from the header's first two words.
     fn count_and_prefix(&self) -> Optimistic<(usize, usize)> {
@@ -749,7 +763,8 @@ mod search_tests {
     }
     /// The latch-read search (lower_bound_counted with its hints, head ties and
     /// cmp_key_past_head) puts every probe where a sorted list of the node's keys does, and
-    /// where Node::lower_bound does, for a node with and without a prefix.
+    /// where Node::lower_bound does, for a node with and without a prefix; and on a hit,
+    /// lower_bound_slot's decoded slot is the hit's slot.
     #[test]
     fn lower_bound_agrees_with_a_sorted_list() {
         for (lower, upper) in [(&b""[..], &b""[..]), (b"pre", b"pre\xff\xff\xff\xff")] {
@@ -787,6 +802,17 @@ mod search_tests {
                 let want = (at, sorted.get(at) == Some(probe));
                 assert_eq!(reader.lower_bound(probe), Ok(want), "probe {probe:?}");
                 assert_eq!(plain.lower_bound(probe), want, "plain, probe {probe:?}");
+                // A hit hands back the slot it decoded to compare the key, and a leaf read uses
+                // it in place of reading the slot again: it must be the hit's slot.
+                let (at, hit, _, decoded) = reader.lower_bound_slot(probe).expect("no writer");
+                assert_eq!((at, hit), want, "slot search, probe {probe:?}");
+                match decoded {
+                    Some(slot) => assert_eq!(Ok(slot), reader.slot(at), "probe {probe:?}"),
+                    None => assert!(
+                        !hit || cfg!(rp_off_leafslot) || cfg!(rp_off_search2),
+                        "a hit carries its slot, probe {probe:?}"
+                    ),
+                }
             }
             guard.recheck().expect("nothing wrote the node");
         }

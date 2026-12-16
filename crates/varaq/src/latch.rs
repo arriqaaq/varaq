@@ -493,10 +493,33 @@ impl<T: AnyBits, const W: usize> Clone for OptimisticGuard<'_, T, W> {
         Self { latch: self.latch, version: self.version }
     }
 }
+/// A latch's version word and the version a guard sampled from it, without the latch's value
+/// type: the descent rechecks its parent through one, whether the parent is the root's latch
+/// or a node's, with no match on which.
+#[derive(Clone, Copy)]
+pub(crate) struct Stamp<'a> {
+    word: &'a AtomicU64,
+    version: u64,
+}
+impl Stamp<'_> {
+    /// `OptimisticGuard::recheck` of the guard this stamp came from.
+    pub(crate) fn recheck(self) -> Optimistic<()> {
+        fence(Ordering::Acquire);
+        let word = self.word.load(Ordering::Acquire);
+        if !exclusive_in(word) && word & VERSION == self.version { Ok(()) } else { Err(Unwind) }
+    }
+    pub(crate) const fn sampled(self) -> u64 {
+        self.version
+    }
+}
 impl<'a, T: AnyBits, const W: usize> OptimisticGuard<'a, T, W> {
     /// The latch this guard reads, for reads that need no per-word dispatch.
     pub(crate) const fn latch(&self) -> &'a HybridLatch<T, W> {
         self.latch
+    }
+    /// This guard's latch word and sampled version, for a recheck that does not name `T`.
+    pub(crate) const fn stamp(&self) -> Stamp<'a> {
+        Stamp { word: &self.latch.version, version: self.version }
     }
     pub fn recheck(&self) -> Optimistic<()> {
         if self.latch.unchanged_since(self.version) { Ok(()) } else { Err(Unwind) }

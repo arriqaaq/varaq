@@ -168,6 +168,11 @@ pub(crate) struct Level<'t> {
     pub(crate) guard: crate::OptimisticGuard<'t, Node, NODE_WORDS>,
 }
 pub(crate) trait Trail<'t> {
+    /// Whether the descent rechecks each inner node right after reading the child id from it,
+    /// before the id is used. A trail that announces on refused latches (`Announced`) or keeps
+    /// the path (`Vec<Level>`) does; the plain descent (`()`) leaves the check to the next
+    /// level's route recheck (`descend_trailed`).
+    const RECHECK_SEARCH: bool = true;
     fn pass(&mut self, level: Level<'t>);
     #[inline(always)]
     fn refused<T: crate::latch::AnyBits, const W: usize>(&mut self, _latch: &'t HybridLatch<T, W>) {
@@ -229,6 +234,7 @@ impl<'t> Trail<'t> for Announced<'t> {
     }
 }
 impl<'t> Trail<'t> for () {
+    const RECHECK_SEARCH: bool = false;
     #[inline(always)]
     fn pass(&mut self, _level: Level<'t>) {}
 }
@@ -878,17 +884,23 @@ impl Tree {
             };
         }
         let leaf = NodeRef::new(&leaf_guard);
-        let (at, hit) = if cfg!(rp_off_lbinline) {
-            leaf.lower_bound(key)?
+        let (at, hit, decoded) = if cfg!(rp_off_lbinline) {
+            let (at, hit) = leaf.lower_bound(key)?;
+            (at, hit, None)
         } else {
-            let (at, hit, _) = leaf.lower_bound_counted(key)?;
-            (at, hit)
+            let (at, hit, _, decoded) = leaf.lower_bound_slot(key)?;
+            (at, hit, decoded)
         };
         if !hit {
             leaf_guard.recheck()?;
             return Ok(None);
         }
-        let slot = leaf.slot(at)?;
+        // The search decoded the hit's slot to compare its key; that read and this one are
+        // validated by the same recheck below.
+        let slot = match decoded {
+            Some(slot) => slot,
+            None => leaf.slot(at)?,
+        };
         let flags = slot.4;
         if !stored && flags & crate::node::flags::BLOB != 0 {
             let Some((reference, kept)) = value::Blob::read(&leaf, at)? else {
@@ -1249,19 +1261,28 @@ impl Tree {
             && NodeRef::new(&leaf.guard).covers(key).unwrap_or(false)
             && leaf.guard.recheck().is_ok()
     }
-    pub(crate) fn descend_trailed<'t>(
+    pub(crate) fn descend_trailed<'t, R: Trail<'t>>(
         &'t self,
         key: &[u8],
-        trail: &mut impl Trail<'t>,
+        trail: &mut R,
     ) -> Descent<Leaf<'t>> {
         let root_guard = self.root.optimistic().inspect_err(|_| {
             trail.refused(&self.root);
             Self::refused_by(&self.root);
         })?;
+        // `read` rechecks the root latch after it loads the root's child, and the first
+        // level's `still_routed` rechecks it again after the child's latch is sampled, so no
+        // third recheck here (rp_off_rootcheck: one).
         let mut child = root_guard.read()?;
-        root_guard.recheck()?;
+        if cfg!(rp_off_rootcheck) {
+            root_guard.recheck()?;
+        }
         // The parent's guard, frame, and the frame version its translation sampled.
         let mut above: Option<(crate::OptimisticGuard<'_, Node, NODE_WORDS>, u32, u64)> = None;
+        // The latch and version the next level's route is rechecked against: the root's, then
+        // each inner node's in turn. One recheck covers both latch kinds, with no match on
+        // `above` (rp_off_stamp: the match).
+        let mut routed_by = root_guard.stamp();
         let mut via = 0_usize;
         // An inner node's fences are checked only when this descent just read the page from
         // storage. Otherwise the route is already proven: every change to a node's key range
@@ -1272,14 +1293,17 @@ impl Tree {
         // same parent, merges with siblings taken from the parent), so its fences are checked
         // on the same terms, unless rp_off_leaffence.
         let mut just_read = false;
-        let still_routed = |above: &Option<(
-            crate::OptimisticGuard<'_, Node, NODE_WORDS>,
-            u32,
-            u64,
-        )>| match above {
-            Some((parent, _, _)) => parent.recheck(),
-            None => root_guard.recheck(),
-        };
+        let still_routed =
+            |above: &Option<(crate::OptimisticGuard<'_, Node, NODE_WORDS>, u32, u64)>,
+             routed_by: crate::latch::Stamp<'_>| {
+                if !cfg!(rp_off_stamp) {
+                    return routed_by.recheck();
+                }
+                match above {
+                    Some((parent, _, _)) => parent.recheck(),
+                    None => root_guard.recheck(),
+                }
+            };
         loop {
             let (resolved, guard, preferred, child_frame) = {
                 let page = child.page_id().ok_or(Unwind)?;
@@ -1289,12 +1313,12 @@ impl Tree {
                     self.predict_latched(page, trail)?
                 };
                 let Some(found) = found else {
-                    still_routed(&above)?;
+                    still_routed(&above, routed_by)?;
                     let route = match &above {
-                        Some((parent, frame, _)) => {
-                            Route::Parent { frame: *frame, version: parent.sampled() }
+                        Some((_, frame, _)) => {
+                            Route::Parent { frame: *frame, version: routed_by.sampled() }
                         }
-                        None => Route::Root { version: root_guard.sampled() },
+                        None => Route::Root { version: routed_by.sampled() },
                     };
                     self.fault_predictive(page, route)?;
                     just_read = true;
@@ -1303,7 +1327,7 @@ impl Tree {
                 found
             };
             let (latch, here, here_frame) = (resolved.latch, resolved.page, resolved.frame);
-            still_routed(&above)?;
+            still_routed(&above, routed_by)?;
             if let Some((_, parent_frame, parent_version)) = &above {
                 match child_frame {
                     // The child's frame and the parent's sampled frame version are in hand:
@@ -1346,11 +1370,25 @@ impl Tree {
             }
             just_read = false;
             let (next, slot) = Self::child_of(&node, key)?;
-            guard.recheck()?;
+            // On the plain descent the child id and slot read above are checked once, by the
+            // next level's `still_routed`, after the child's latch is sampled. LeanStore and
+            // PrediCache check the parent there too (LeanStore's HybridPageGuard constructor,
+            // PrediCache's GuardO move-assign), and also once before they use what they read:
+            // in C++ a torn read is a wild pointer or an index past the pool. Here `next` is
+            // used only to find and sample a frame: every index is bounds-checked, warming a
+            // cooling frame is only a hint, a page id that names no page faults only after
+            // `still_routed`, and nothing read from the child is acted on before that recheck
+            // passes. The slot is used only after it, for the parent hint. Trails that act on
+            // a refused latch or keep the path recheck here (`Trail::RECHECK_SEARCH`), and so
+            // does every descent under rp_off_searchcheck.
+            if cfg!(rp_off_searchcheck) || R::RECHECK_SEARCH {
+                guard.recheck()?;
+            }
             trail.pass(Level { child, resolved, guard: guard.clone() });
             if !preferred {
                 self.maybe_promote(here, here_frame);
             }
+            routed_by = guard.stamp();
             above = Some((guard, here_frame, resolved.sample.version()));
             via = slot;
             child = next;
