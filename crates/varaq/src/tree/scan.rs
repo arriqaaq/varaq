@@ -36,6 +36,8 @@ pub enum Local<'a> {
 }
 const SUB_BATCH: usize = 8;
 const FIRST_CHUNK: usize = 8;
+/// A key after every key: an entry fits in a page, so no key is a page long.
+static AFTER_EVERY_KEY: [u8; crate::node::PAGE_SIZE] = [0xFF; crate::node::PAGE_SIZE];
 #[derive(Default)]
 struct ScanBuffers {
     batch: Batch,
@@ -162,6 +164,121 @@ impl Tree {
         F: FnMut(&[u8]) -> Step,
     {
         self.walk(from, 0, false, 0, false, |key, _| visit(key))
+    }
+    /// Visits the keys at or before `from` in descending order, with their values, until
+    /// `visit` stops; with `from` None, from the last key. Each leaf is read from one
+    /// validated copy, and the walk moves to the leaf before by descending to its lower
+    /// fence, as PrediCache's and vmcache's `scanDesc` do: no leaf names its left neighbour.
+    /// A value kept out of line is read whole by a lookup.
+    pub fn scan_desc<F>(&self, from: Option<&[u8]>, mut visit: F) -> Result<(), Error>
+    where
+        F: FnMut(&[u8], &[u8]) -> Step,
+    {
+        let mut whole = Vec::new();
+        let mut failed = None;
+        self.walk_desc(from, true, usize::MAX, |key, local| match local {
+            Local::Inline(value) => visit(key, value),
+            Local::Separated(_) => {
+                whole.clear();
+                match self.lookup(key, |value| whole.extend_from_slice(value)) {
+                    Ok(Some(())) => visit(key, &whole),
+                    Ok(None) => Step::Continue,
+                    Err(e) => {
+                        failed = Some(e);
+                        Step::Stop
+                    }
+                }
+            }
+        })?;
+        failed.map_or(Ok(()), Err)
+    }
+    /// The descending walk under `scan_desc` and `Transaction::scan_desc`: the keys before
+    /// `from` (at or before it when `inclusive`), last first, each with its payload as the
+    /// leaf keeps it (inline, cut to `most` bytes, or the kept head of an out-of-line value).
+    pub(crate) fn walk_desc<F>(
+        &self,
+        from: Option<&[u8]>,
+        mut inclusive: bool,
+        most: usize,
+        mut visit: F,
+    ) -> Result<(), Error>
+    where
+        F: FnMut(&[u8], Local<'_>) -> Step,
+    {
+        self.refuse_if_poisoned()?;
+        let mut lent = Lent::take();
+        let ScanBuffers { batch, seek, next: key } = &mut lent.0;
+        let node = batch.leaf.get_or_insert_with(|| Box::new(Node::new(PageKind::Leaf, b"", b"")));
+        // The first leaf is found from `from`, or from a key after every key; each one after it
+        // from the lower fence of the leaf before, kept in `seek`.
+        let mut first = Some(from.unwrap_or(&AFTER_EVERY_KEY));
+        let mut leaves: u32 = 0;
+        let mut empty_seen = false;
+        loop {
+            leaves = leaves.saturating_add(1);
+            let at_key: &[u8] = first.take().unwrap_or(seek.as_slice());
+            self.retrying_read(|mode, announced| {
+                let super::Leaf { latch, guard, .. } = match mode {
+                    ReadMode::Optimistic => self.descend(at_key)?,
+                    ReadMode::Held => self.descend_trailed(at_key, announced)?,
+                };
+                match mode {
+                    ReadMode::Optimistic => **node = guard.read()?,
+                    ReadMode::Held => {
+                        let held = guard.try_shared().inspect_err(|_| {
+                            announced.on(latch);
+                            Self::refused_by(latch);
+                        })?;
+                        **node = held.get();
+                    }
+                }
+                Ok(())
+            })?;
+            if !node.is_well_formed() {
+                return Err(Error::Corrupt);
+            }
+            let (at, exact) = node.lower_bound(at_key);
+            let end = if exact && inclusive { at + 1 } else { at };
+            let prefix = node.prefix();
+            for i in (0..end).rev() {
+                key.clear();
+                key.extend_from_slice(prefix);
+                key.extend_from_slice(node.key_at(i));
+                empty_seen |= key.is_empty();
+                let payload = node.payload_at(i);
+                let flags = node.flags_at(i);
+                let local = if flags & crate::node::flags::OUT_OF_LINE == 0 {
+                    Local::Inline(&payload[..payload.len().min(most)])
+                } else if flags & crate::node::flags::BLOB != 0 {
+                    Local::Separated(crate::node::blob::decode(payload).ok_or(Error::Corrupt)?.1)
+                } else {
+                    Local::Separated(
+                        crate::node::separated::decode(payload).ok_or(Error::Corrupt)?.1,
+                    )
+                };
+                if visit(key.as_slice(), local) == Step::Stop {
+                    return Ok(());
+                }
+            }
+            let lower = node.lower_fence();
+            if lower.is_empty() {
+                // An empty lower fence marks the first leaf, unless a split chose the empty key
+                // itself as a separator: then the empty key sits alone in the leaf before.
+                if !empty_seen && (inclusive || !at_key.is_empty()) {
+                    let mut stored = Vec::new();
+                    if self.lookup(b"", |value| stored.extend_from_slice(value))?.is_some() {
+                        let _ = visit(b"", Local::Inline(&stored[..stored.len().min(most)]));
+                    }
+                }
+                return Ok(());
+            }
+            if lower >= at_key {
+                return Err(Error::Livelocked { attempts: leaves });
+            }
+            seek.clear();
+            seek.extend_from_slice(lower);
+            inclusive = true;
+        }
     }
     fn walk<F>(
         &self,

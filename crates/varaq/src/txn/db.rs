@@ -1389,6 +1389,30 @@ impl<'a> Transaction<'a> {
         self.settle(seen);
         scanned
     }
+    /// The keys this transaction sees at or before `from` (from the last key when `from` is
+    /// None), in descending order, with their values, until `visit` stops.
+    pub fn scan_desc<F>(&self, from: Option<&[u8]>, visit: F) -> Result<(), Error>
+    where
+        F: FnMut(&[u8], &[u8]) -> Step,
+    {
+        self.scan_desc_limit(from, usize::MAX, visit)
+    }
+    /// `scan_desc` that stops after `limit` keys.
+    pub fn scan_desc_limit<F>(
+        &self,
+        from: Option<&[u8]>,
+        limit: usize,
+        visit: F,
+    ) -> Result<(), Error>
+    where
+        F: FnMut(&[u8], &[u8]) -> Step,
+    {
+        let _bound = self.as_worker();
+        let mut seen = Dependencies::default();
+        let scanned = self.db.scan_desc_at(self.reader(), &mut seen, from, limit, visit);
+        self.settle(seen);
+        scanned
+    }
     pub fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, Error> {
         self.lookup(key, <[u8]>::to_vec)
     }
@@ -1877,6 +1901,120 @@ impl Db {
                 return Err(Error::Livelocked { attempts: walks });
             }
             core::mem::swap(resume, next);
+        }
+    }
+}
+impl Db {
+    /// The descending scan under `Transaction::scan_desc`. Each row is decided from the leaf's
+    /// copy as `scan_from` decides it: removed rows are passed over, and a visible value kept
+    /// inline is visited from the copy. A row whose head the reader cannot see (a newer
+    /// version), or whose value is kept out of line, is read by a lookup through the version
+    /// chain, and the walk resumes before it.
+    pub(crate) fn scan_desc_at<F>(
+        &self,
+        reader: Reader,
+        deps: &mut Dependencies,
+        from: Option<&[u8]>,
+        limit: usize,
+        mut visit: F,
+    ) -> Result<(), Error>
+    where
+        F: FnMut(&[u8], &[u8]) -> Step,
+    {
+        if !self.snapshots.holds(reader.worker, reader.at) {
+            return Err(Error::SnapshotNotHeld { worker: reader.worker.0 });
+        }
+        let mut left = limit;
+        if left == 0 {
+            return Ok(());
+        }
+        let mut resume: Option<Vec<u8>> = from.map(<[u8]>::to_vec);
+        let mut inclusive = true;
+        let mut behind: Vec<u8> = Vec::new();
+        let mut decided = Tally(0, &self.scan_rows_decided);
+        let mut resolved = Tally(0, &self.scan_rows_resolved);
+        let mut remembered: Option<(u16, u64, bool)> = None;
+        loop {
+            let mut ended = Ended::Range;
+            let mut refused = None;
+            self.tree.walk_desc(resume.as_deref(), inclusive, usize::MAX, |key, local| {
+                let (bytes, whole) = match local {
+                    Local::Inline(b) => (b, true),
+                    Local::Separated(b) => (b, false),
+                };
+                let seen = match head_visible_remembering(
+                    bytes,
+                    whole,
+                    reader,
+                    &self.commits,
+                    deps,
+                    &mut remembered,
+                ) {
+                    Ok(seen) => seen,
+                    Err(e) => {
+                        refused = Some(e);
+                        return Step::Stop;
+                    }
+                };
+                match seen {
+                    Seen::Removed => Step::Continue,
+                    Seen::Value if whole => {
+                        decided.0 += 1;
+                        let value = match tuple::value_of_visible(bytes) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                refused = Some(e);
+                                return Step::Stop;
+                            }
+                        };
+                        left -= 1;
+                        if visit(key, value) == Step::Stop || left == 0 {
+                            ended = Ended::Done;
+                            return Step::Stop;
+                        }
+                        Step::Continue
+                    }
+                    Seen::Value | Seen::Behind => {
+                        behind.clear();
+                        behind.extend_from_slice(key);
+                        ended = Ended::Behind;
+                        Step::Stop
+                    }
+                }
+            })?;
+            if let Some(e) = refused {
+                return Err(e);
+            }
+            match ended {
+                Ended::Range | Ended::Done | Ended::Passed => return Ok(()),
+                Ended::Behind => {
+                    resolved.0 += 1;
+                    let mut stop = false;
+                    let key = behind.as_slice();
+                    let found = self.tree.lookup(key, |stored| -> Result<(), Error> {
+                        let Some(value) = visible(
+                            stored,
+                            reader,
+                            (&self.versions, &self.tree),
+                            &self.commits,
+                            deps,
+                        )?
+                        else {
+                            return Ok(());
+                        };
+                        left -= 1;
+                        stop = visit(key, &value) == Step::Stop || left == 0;
+                        Ok(())
+                    })?;
+                    found.transpose()?;
+                    if stop {
+                        return Ok(());
+                    }
+                }
+            }
+            let next = resume.get_or_insert_with(Vec::new);
+            core::mem::swap(next, &mut behind);
+            inclusive = false;
         }
     }
 }
