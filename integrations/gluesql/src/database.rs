@@ -6,9 +6,10 @@ use {
         fs::{File, OpenOptions, TryLockError},
         path::Path,
         sync::{
-            Condvar, Mutex, MutexGuard, PoisonError,
+            Arc, Condvar, Mutex, MutexGuard, PoisonError,
             atomic::{AtomicU64, Ordering},
         },
+        thread,
         time::{Duration, Instant},
     },
     varaq::{
@@ -49,6 +50,10 @@ pub struct Options {
     pub durability: Durability,
     /// How long a write waits for another connection's write transaction to end.
     pub busy_timeout: Duration,
+    /// Whether a store on files writes its pages back from a thread of its own. Without it, the
+    /// commit that crosses each checkpoint step writes them back before it returns. Unused in
+    /// memory.
+    pub checkpointer: bool,
 }
 
 impl Default for Options {
@@ -60,6 +65,7 @@ impl Default for Options {
             isolation: Isolation::Serializable,
             durability: Durability::Durable,
             busy_timeout: Duration::from_secs(5),
+            checkpointer: true,
         }
     }
 }
@@ -75,7 +81,7 @@ impl Default for Options {
 /// glue.execute("INSERT INTO t VALUES (1, 'one')").unwrap();
 /// ```
 pub struct Database {
-    db: Db,
+    db: Arc<Db>,
     isolation: Isolation,
     busy_timeout: Duration,
     writer: WriterLock,
@@ -90,7 +96,7 @@ impl Database {
     /// A store whose pages live in memory.
     pub fn in_memory(options: Options) -> Result<Self> {
         let db = Db::with_capacity(options.workers, options.pool_pages)?;
-        Ok(Self::over(db, &options, None))
+        Self::over(db, &options, None)
     }
 
     /// Opens the store in `dir`, or creates one there. The directory holds Varaq's four files and
@@ -116,20 +122,25 @@ impl Database {
             }
             Err(refused) => return Err(refused.into()),
         };
-        Ok(Self::over(db, &options, Some(lock)))
+        Self::over(db, &options, Some(lock))
     }
 
-    fn over(db: Db, options: &Options, lock: Option<File>) -> Self {
+    fn over(db: Db, options: &Options, lock: Option<File>) -> Result<Self> {
         let workers = db.workers();
-        Self {
-            db: db.with_durability(options.durability),
+        let db = Arc::new(db.with_durability(options.durability));
+        // Only a store on files has a lock file, and only it has pages to write back.
+        if lock.is_some() && options.checkpointer {
+            db.start_checkpointer()?;
+        }
+        Ok(Self {
+            db,
             isolation: options.isolation,
             busy_timeout: options.busy_timeout,
             writer: WriterLock::default(),
             generation: AtomicU64::new(0),
             connections: Mutex::new(vec![false; workers]),
             _lock: lock,
-        }
+        })
     }
 
     /// Opens a connection on a free worker. It gives the worker back when dropped.
@@ -190,6 +201,17 @@ impl Database {
             self.generation.fetch_add(1, Ordering::AcqRel);
         }
         self.writer.release();
+    }
+}
+
+impl Drop for Database {
+    /// Stops the checkpointer and waits for it to let go of the store, which it holds while it
+    /// writes an increment, so the store closes here and before the lock file is released.
+    fn drop(&mut self) {
+        self.db.stop_checkpointer();
+        while Arc::strong_count(&self.db) > 1 {
+            thread::sleep(Duration::from_millis(1));
+        }
     }
 }
 
