@@ -1,4 +1,3 @@
-use crate::tree::scan::Step;
 use crate::txn::WorkerId;
 use crate::{Error, Tree};
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -114,46 +113,68 @@ impl Versions {
             return Ok(0);
         }
         let tree = self.tree_of(writer)?;
-        let from = key(below);
+        let end = key(upto);
+        let mut from = key(below).to_vec();
         let mut doomed = DOOMED.with(|d| core::mem::take(&mut *d.borrow_mut()));
-        doomed.clear();
-        tree.scan_local(&from, crate::node::blob::TOKEN_MOST, |k, local| {
-            if k.len() != KEY_BYTES {
-                return Step::Stop;
+        let (mut gone, mut last) = (0, None);
+        // A leaf at a time, from the oldest version up: `remove_run` takes each leaf's run of
+        // purgeable versions under one latch, and the blob tokens they hold are retired once the
+        // latch is let go.
+        let outcome = loop {
+            if gone >= limit {
+                break Ok(());
             }
-            let mut loc = [0u8; 8];
-            loc.copy_from_slice(k);
-            if u64::from_be_bytes(loc) >= upto {
-                return Step::Stop;
-            }
-            let mut entry = Doomed { key: loc, token: ([0; crate::node::blob::TOKEN_MOST], 0) };
-            if let crate::tree::scan::Local::Inline(v) = local
-                && crate::node::blob::of_token(v).is_some()
-                && let Ok(n) = u8::try_from(v.len())
-                && let Some(into) = entry.token.0.get_mut(..v.len())
-            {
-                into.copy_from_slice(v);
-                entry.token.1 = n;
-            }
-            doomed.push(entry);
-            if doomed.len() >= limit { Step::Stop } else { Step::Continue }
-        })?;
-        let mut gone = 0;
-        for d in &doomed {
-            if tree.remove(&d.key[..])? {
-                gone += 1;
+            doomed.clear();
+            let run = tree.remove_run(&from, &end, limit - gone, &mut |k, v| {
+                let Ok(loc) = <[u8; KEY_BYTES]>::try_from(k) else { return false };
+                let mut entry = Doomed { key: loc, token: ([0; crate::node::blob::TOKEN_MOST], 0) };
+                if crate::node::blob::of_token(v).is_some()
+                    && let Ok(n) = u8::try_from(v.len())
+                    && let Some(into) = entry.token.0.get_mut(..v.len())
+                {
+                    into.copy_from_slice(v);
+                    entry.token.1 = n;
+                }
+                doomed.push(entry);
+                true
+            });
+            let run = match run {
+                Ok(run) => run,
+                Err(e) => break Err(e),
+            };
+            gone += run.removed;
+            for d in &doomed {
+                last = Some(d.key);
                 if d.token.1 > 0 {
                     removed(&d.token.0[..usize::from(d.token.1)]);
                 }
             }
-        }
-        let reached = if doomed.len() < limit {
+            match run.then {
+                crate::tree::Then::Done => break Ok(()),
+                crate::tree::Then::Next(next) => from = next,
+                crate::tree::Then::Separated(at) => {
+                    let Ok(loc) = <[u8; KEY_BYTES]>::try_from(at.as_slice()) else {
+                        break Ok(());
+                    };
+                    match tree.remove(&at) {
+                        Ok(true) => gone += 1,
+                        Ok(false) => {}
+                        Err(e) => break Err(e),
+                    }
+                    last = Some(loc);
+                    from = at;
+                    from.push(0);
+                }
+            }
+        };
+        DOOMED.with(|d| *d.borrow_mut() = doomed);
+        outcome?;
+        let reached = if gone < limit {
             upto
         } else {
-            doomed.last().map_or(below, |d| u64::from_be_bytes(d.key).saturating_add(1))
+            last.map_or(below, |k| u64::from_be_bytes(k).saturating_add(1))
         };
         purged.fetch_max(reached, Ordering::AcqRel);
-        DOOMED.with(|d| *d.borrow_mut() = doomed);
         Ok(gone)
     }
     pub fn next_locator(&self, worker: WorkerId) -> Result<u64, Error> {

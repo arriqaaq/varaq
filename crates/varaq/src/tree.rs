@@ -1803,6 +1803,7 @@ mod insert;
 mod merge;
 #[path = "tree/remove.rs"]
 mod remove;
+pub(crate) use remove::Then;
 #[path = "tree/scan.rs"]
 pub mod scan;
 pub mod space;

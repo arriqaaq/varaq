@@ -15,6 +15,23 @@ impl Node {
         self.make_hints();
         true
     }
+    /// Removes the slots `from..to` at once: one move of the slots after them and one pass over
+    /// the hints, where removing them one by one with `remove_slot` takes a move and a pass
+    /// each. Their bytes stay in the heap until the node is compacted, as with `remove_slot`.
+    pub fn remove_range(&mut self, from: usize, to: usize) -> bool {
+        let n = self.len();
+        if from >= to || to > n {
+            return false;
+        }
+        for i in from..to {
+            let s = self.slot(i);
+            self.space_used -= s.key_len + s.payload_len;
+        }
+        self.data.copy_within(to * SLOT_BYTES..n * SLOT_BYTES, from * SLOT_BYTES);
+        self.count -= (to - from) as u16;
+        self.make_hints();
+        true
+    }
     pub fn remove(&mut self, key: &[u8]) -> bool {
         match self.lower_bound(key) {
             (i, true) => self.remove_slot(i),
