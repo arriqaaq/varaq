@@ -1,14 +1,17 @@
 # varaq-gluesql: benchmark results
 
 Two comparisons of [`varaq-gluesql`](../gluesql) (GlueSQL over a Varaq store) with GlueSQL's
-other storages and with SQLite itself:
+other storages and with SQLite itself, and a check of how Varaq is set up for them:
 
 1. **GlueSQL's benchmark**: the only one GlueSQL has, from its deprecated sled storage, run on
    every storage.
 2. **A TPC-C-derived workload**: TPC-C's tables, transactions and mix, the same SQL on every
    engine, native SQLite included.
+3. **Varaq's setup**: whether its workers, buffer pool or checkpointing hold it back.
 
-All numbers are from one machine and one run each; treat differences under about 30% as noise.
+Each table comes from one run. The machine's speed drifts between sessions by up to about 30%
+(SQLite's own rows move that much), so compare rows within a table, and treat differences under
+about 30% between tables as noise.
 
 **Machine.** 4 vCPU (Intel Xeon @ 2.30 GHz), 15 GiB RAM, Linux 6.18, ext4 on a virtio disk. A
 synchronous 4 KiB write (`dd oflag=dsync`) takes about 105 µs here, so the host is caching
@@ -17,6 +20,10 @@ optimistic for every engine alike.
 
 **Versions.** GlueSQL 0.21.0 with its memory, redb (redb 2.6) and SQLite (rusqlite 0.41, bundled
 SQLite) storages; GlueSQL 0.20.0 with sled 0.34 (sled was dropped in 0.21); Varaq at this commit.
+Every GlueSQL 0.21 storage runs on GlueSQL's core as vendored in
+[`../gluesql/vendor`](../gluesql/vendor/README.md), patched so that `UPDATE` and `DELETE` read
+rows by primary key or index instead of scanning the table; section 2 also shows the runs on
+GlueSQL as released. GlueSQL 0.20 for sled is as released.
 
 ## How durable each storage is
 
@@ -30,31 +37,35 @@ SQLite) storages; GlueSQL 0.20.0 with sled 0.34 (sled was dropped in 0.21); Vara
 | `varaq-file-eventual` | its log record is written, not forced (`Durability::Eventual`) |
 | `sled-0.20` | sled's `HighThroughput` mode, as GlueSQL's benchmark ran it: flushed in the background |
 
+Varaq stores on files write their pages back from a checkpointer thread of their own.
+
 ## 1. GlueSQL's benchmark
 
 `benches/gluesql.rs`. The first five rows are GlueSQL's benchmark as written
 (`gluesql_sled_storage` 0.20, `benches/sled_benchmark.rs`): a 5,000-row table **without a primary
 key**, so `WHERE id = n` reads the whole table; each `INSERT` is its own transaction. The `_pk`
 rows are additions: the same statements on a table whose `id` is the primary key. Criterion
-median per statement.
+median per statement. The benchmark has no `UPDATE` or `DELETE`, so the patched core runs it as
+the released one does. The two `varaq-file` columns were measured again once the adapter started
+Varaq's checkpointer thread (section 3); the other columns are from the first run.
 
 | benchmark | memory | sqlite-memory | varaq-memory | redb | sqlite-file | varaq-file | varaq-file-eventual | sled-0.20 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| insert_one | 7.4 µs | 57.4 µs | 11.1 µs | 120.1 µs | 651.8 µs | 80.1 µs | 14.6 µs | 161.5 µs |
-| select_one | 1.83 ms | 136.0 µs | 2.20 ms | 2.08 ms | 134.3 µs | 1.69 ms | 2.38 ms | 2.79 ms |
-| select_many | 2.44 ms | 199.6 µs | 1.77 ms | 2.27 ms | 181.9 µs | 1.77 ms | 2.62 ms | 3.96 ms |
-| select_one_tainted | 2.03 ms | 175.8 µs | 1.85 ms | 3.15 ms | 127.9 µs | 1.51 ms | 1.86 ms | 2.80 ms |
-| select_many_tainted | 2.56 ms | 172.5 µs | 1.86 ms | 2.26 ms | 180.6 µs | 2.09 ms | 1.95 ms | 2.97 ms |
-| insert_one_pk | 9.8 µs | 100.3 µs | 11.6 µs | 166.7 µs | 825.6 µs | 70.8 µs | 13.2 µs | 150.4 µs |
-| select_one_pk | 8.4 µs | 66.3 µs | 9.7 µs | 71.9 µs | 71.1 µs | 9.6 µs | 9.8 µs | 127.6 µs |
-| select_many_pk | 1.84 ms | 81.2 µs | 1.86 ms | 2.32 ms | 85.6 µs | 1.82 ms | 2.36 ms | 3.02 ms |
+| insert_one | 7.4 µs | 57.4 µs | 11.1 µs | 120.1 µs | 651.8 µs | 87.4 µs | 12.9 µs | 161.5 µs |
+| select_one | 1.83 ms | 136.0 µs | 2.20 ms | 2.08 ms | 134.3 µs | 1.50 ms | 2.18 ms | 2.79 ms |
+| select_many | 2.44 ms | 199.6 µs | 1.77 ms | 2.27 ms | 181.9 µs | 1.76 ms | 2.53 ms | 3.96 ms |
+| select_one_tainted | 2.03 ms | 175.8 µs | 1.85 ms | 3.15 ms | 127.9 µs | 1.51 ms | 1.64 ms | 2.80 ms |
+| select_many_tainted | 2.56 ms | 172.5 µs | 1.86 ms | 2.26 ms | 180.6 µs | 1.91 ms | 1.89 ms | 2.97 ms |
+| insert_one_pk | 9.8 µs | 100.3 µs | 11.6 µs | 166.7 µs | 825.6 µs | 77.8 µs | 12.7 µs | 150.4 µs |
+| select_one_pk | 8.4 µs | 66.3 µs | 9.7 µs | 71.9 µs | 71.1 µs | 10.0 µs | 9.6 µs | 127.6 µs |
+| select_many_pk | 1.84 ms | 81.2 µs | 1.86 ms | 2.32 ms | 85.6 µs | 1.83 ms | 2.21 ms | 3.02 ms |
 
 What it shows:
 
-- **Varaq is not the bottleneck.** A primary-key lookup through Varaq on files takes 9.6 µs,
-  the same as GlueSQL's in-memory storage (8.4 µs) and 7× faster than redb (72 µs) or GlueSQL
-  over SQLite (66–71 µs). Durable inserts take 71–80 µs against redb's 120–167 µs and SQLite's
-  650–830 µs (its rollback journal forces several writes per commit).
+- **Varaq is not the bottleneck.** A primary-key lookup through Varaq on files takes 10.0 µs,
+  about the same as GlueSQL's in-memory storage (8.4 µs) and 7× faster than redb (72 µs) or
+  GlueSQL over SQLite (66–71 µs). Durable inserts take 78–87 µs against redb's 120–167 µs and
+  SQLite's 650–830 µs (its rollback journal forces several writes per commit).
 - **Scans cost the same on every GlueSQL storage** (1.5–4.0 ms for 5,000 rows) except SQLite's:
   GlueSQL's executor evaluates the `WHERE` once per row, and that is most of the time. GlueSQL's
   SQLite storage pushes filters down into SQLite, so it scans 10× faster.
@@ -80,52 +91,95 @@ departures:
   100,000 / 3,000 / 3,000.
 
 Columns: load time; whether the engine took the secondary indexes (GlueSQL's memory and SQLite
-storages have none, so they scan); committed transactions per second; committed New-Orders per
-minute; New-Order latency, median and 99th percentile; transactions run again after a busy or
-conflict refusal; New-Orders rolled back by design (TPC-C's 1%); whether the consistency checks
-passed. Engines named `sqlite-*` are SQLite itself; `gluesql-*` and `varaq-*` are GlueSQL over a
-storage.
+storages have none, so they scan for every lookup by a column that is not the key); committed
+transactions per second; committed New-Orders per minute; New-Order latency, median and 99th
+percentile; transactions run again after a busy or conflict refusal; New-Orders rolled back by
+design (TPC-C's 1%); whether the consistency checks passed. Engines named `sqlite-*` are SQLite
+itself; `gluesql-*` and `varaq-*` are GlueSQL over a storage. Varaq runs with one worker per
+terminal, a 256 MiB buffer pool and a 64 MiB log ring per worker.
 
 ### One terminal, `tiny`, 1 warehouse, 30 s
 
 | engine | load s | indexes | tx/s | New-Order/min | NO p50 ms | NO p99 ms | retries | rollbacks | consistent |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---|
-| sqlite-memory | 0.1 | yes | 6760 | 181326 | 0.18 | 0.52 | 0 | 921 | yes |
-| sqlite-wal-full | 0.2 | yes | 2087 | 56196 | 0.53 | 4.06 | 0 | 279 | yes |
-| sqlite-wal-normal | 0.1 | yes | 2977 | 80114 | 0.27 | 8.70 | 0 | 391 | yes |
-| gluesql-memory | 0.5 | no | 34 | 954 | 7.44 | 19.54 | 0 | 8 | yes |
-| gluesql-sqlite-memory | 2.8 | no | 31 | 874 | 18.58 | 34.31 | 0 | 8 | yes |
-| gluesql-sqlite-file | 3.7 | no | 26 | 766 | 22.51 | 46.65 | 0 | 8 | yes |
-| gluesql-redb | 1.1 | yes | 34 | 964 | 15.71 | 29.88 | 0 | 8 | yes |
-| gluesql-sled | 2.3 | yes | 29 | 836 | 22.44 | 47.11 | 0 | 8 | yes |
-| varaq-memory | 1.0 | yes | 58 | 1568 | 7.55 | 15.31 | 0 | 12 | yes |
-| varaq-file | 1.3 | yes | 47 | 1299 | 9.96 | 20.54 | 0 | 10 | yes |
-| varaq-file-eventual | 1.2 | yes | 52 | 1420 | 8.71 | 18.34 | 0 | 11 | yes |
+| sqlite-memory | 0.1 | yes | 7840 | 210511 | 0.16 | 0.47 | 0 | 1058 | yes |
+| sqlite-wal-full | 0.1 | yes | 2270 | 61093 | 0.40 | 4.25 | 0 | 302 | yes |
+| sqlite-wal-normal | 0.1 | yes | 4193 | 112523 | 0.20 | 6.27 | 0 | 560 | yes |
+| gluesql-memory | 0.9 | no | 57 | 1530 | 0.86 | 2.02 | 0 | 12 | yes |
+| gluesql-sqlite-memory | 2.5 | no | 58 | 1566 | 6.87 | 14.22 | 0 | 12 | yes |
+| gluesql-sqlite-file | 2.3 | no | 53 | 1444 | 8.77 | 17.31 | 0 | 11 | yes |
+| gluesql-redb | 1.2 | yes | 570 | 15401 | 2.03 | 4.58 | 0 | 74 | yes |
+| gluesql-sled | 1.7 | yes | 37 | 1035 | 17.02 | 41.72 | 0 | 9 | yes |
+| varaq-memory | 0.7 | yes | 993 | 26816 | 1.11 | 2.44 | 0 | 128 | yes |
+| varaq-file | 0.9 | yes | 811 | 21957 | 1.35 | 3.30 | 0 | 104 | yes |
+| varaq-file-eventual | 0.7 | yes | 980 | 26503 | 1.14 | 2.38 | 0 | 125 | yes |
+| varaq-memory-si | 0.9 | yes | 1030 | 27806 | 1.09 | 2.59 | 0 | 131 | yes |
+| varaq-file-si | 0.7 | yes | 814 | 22037 | 1.36 | 3.10 | 0 | 104 | yes |
 
-- **Varaq is the fastest GlueSQL storage** here: 47–58 transactions/s against 26–34 for GlueSQL's
-  memory, SQLite, redb and sled storages.
-- **SQLite itself is far faster**: 44× Varaq on files when both force every commit (2,087
-  transactions/s with WAL and `synchronous=FULL` against 47), and 117× Varaq in memory (6,760
-  against 58).
-- Durability barely matters for the GlueSQL engines: in memory, forced or not, Varaq runs within
-  20% of itself, because almost all the time is spent in GlueSQL.
+- **Varaq is the fastest GlueSQL storage**: 811 transactions/s on files with every commit forced,
+  993 in memory, against 570 for redb, 53–58 for GlueSQL's memory and SQLite storages (no
+  secondary indexes, so they scan) and 37 for sled (GlueSQL 0.20, which scans for every `UPDATE`
+  and `DELETE`).
+- **SQLite itself is still faster with one terminal**: 2.8× Varaq on files when both force every
+  commit (2,270 against 811), 7.9× Varaq in memory (7,840 against 993).
+- Forcing each commit costs Varaq 17% (811 against 980 with `Durability::Eventual`); the rest of
+  the time is GlueSQL's.
+- New-Orders are fast on GlueSQL's memory storage (0.86 ms median) but its other transactions
+  scan, so it completes few of them.
 
-Where the time goes, from `--profile on` (statement time by verb, one terminal, 5 s):
+### What keyed `UPDATE` and `DELETE` changed
+
+Released GlueSQL reads the whole table for every `UPDATE` and `DELETE` (`executor/fetch.rs` calls
+`scan_data`), even when the `WHERE` names the primary key; only `SELECT` got lookups. TPC-C
+updates rows by key all the time, so nine-tenths of every GlueSQL engine's run went to those
+scans, and they grew longer as the run added orders. The patch plans an `UPDATE` or `DELETE`
+whose `WHERE` pins the primary key, or bounds an indexed column, as a lookup, the same way
+`SELECT` is planned, and still checks the whole `WHERE` against every row it reads.
+
+The same run on GlueSQL as released and on the patched core, back to back (both before the
+adapter started Varaq's checkpointer thread; `tiny`, one terminal, 30 s), in transactions per
+second:
+
+| engine | released | keyed `UPDATE`/`DELETE` | |
+|---|---:|---:|---:|
+| sqlite-memory | 6,599 | 6,720 | |
+| sqlite-wal-full | 1,855 | 1,897 | |
+| sqlite-wal-normal | 3,116 | 2,903 | |
+| gluesql-memory | 41 | 54 | 1.3× |
+| gluesql-sqlite-memory | 32 | 53 | 1.7× |
+| gluesql-sqlite-file | 26 | 39 | 1.5× |
+| gluesql-redb | 29 | 417 | 14× |
+| gluesql-sled (0.20, released) | 29 | 30 | |
+| varaq-memory | 52 | 701 | 13× |
+| varaq-file | 50 | 525 | 10× |
+| varaq-file-eventual | 58 | 622 | 11× |
+| varaq-memory-si | 61 | 719 | 12× |
+| varaq-file-si | 60 | 527 | 9× |
+
+The storages with secondary indexes gain 9–14×. GlueSQL's memory and SQLite storages gain far
+less: their `UPDATE`s by key are lookups now, but without secondary indexes every lookup of a
+customer by last name, of a customer's orders, of a district's oldest new order or of an order's
+lines still scans a table.
+
+### Where the time goes
+
+From `--profile on`: statement time by verb, `tiny`, one terminal, 5 s.
 
 | | SELECT | INSERT | UPDATE | DELETE | COMMIT |
 |---|---:|---:|---:|---:|---:|
-| varaq-memory, share of run | 5.5% | 3.0% | **89.8%** | 1.0% | 0.4% |
-| varaq-memory, per statement | 44 µs | 73 µs | 1,769 µs | 384 µs | 59 µs |
-| gluesql-redb, share of run | 3.8% | 2.2% | **89.3%** | 0.7% | 3.7% |
-| gluesql-redb, per statement | 63 µs | 100 µs | 3,277 µs | 538 µs | 1,014 µs |
-| sqlite-memory, per statement | 3.5 µs | 4.9 µs | 4.2 µs | 4.1 µs | 4.7 µs |
+| varaq-memory, share of run | **50.7%** | 17.6% | 24.1% | 1.7% | 3.5% |
+| varaq-memory, per statement | 21 µs | 26 µs | 28 µs | 38 µs | 31 µs |
+| gluesql-redb, share of run | 34.1% | 14.4% | 18.5% | 1.2% | **29.6%** |
+| gluesql-redb, per statement | 28 µs | 41 µs | 42 µs | 51 µs | 506 µs |
+| sqlite-memory, per statement | 2.7 µs | 3.7 µs | 3.2 µs | 3.3 µs | 3.9 µs |
+| varaq-memory on GlueSQL as released (first run), per statement | 44 µs | 73 µs | **1,769 µs** | 384 µs | 59 µs |
 
-GlueSQL answers every `UPDATE` and `DELETE` by reading the whole table and filtering it
-(`executor/fetch.rs` calls `scan_data`), even when the `WHERE` names the primary key; only
-`SELECT` gets primary-key lookups. TPC-C updates rows by key all the time, so nine-tenths of every
-GlueSQL engine's run is table scans, and the scans get longer as the run adds orders. A keyed
-`SELECT` through GlueSQL over Varaq costs 44 µs, 12× SQLite's 3.5 µs: that is parsing, planning
-and executing in GlueSQL, since the same lookup in GlueSQL's own benchmark costs 9.6 µs.
+On GlueSQL as released, `UPDATE` took 90% of the run. With keyed `UPDATE`s it costs about what a
+`SELECT` and an `INSERT` cost, and the run is spread over statements the way SQLite's is. What is
+left is GlueSQL's cost per statement: a keyed `SELECT` through GlueSQL over Varaq takes 21 µs,
+8× SQLite's 2.7 µs, and a TPC-C transaction runs about 21 of them. That time is GlueSQL's (parsing,
+planning, evaluating), not the storage's: in GlueSQL's own benchmark a keyed `SELECT` takes about
+as long on GlueSQL's in-memory storage as on Varaq (8.4 µs and 9.7 µs, section 1).
 
 ### Four warehouses: one terminal, then four, 30 s
 
@@ -133,53 +187,118 @@ One terminal:
 
 | engine | load s | indexes | tx/s | New-Order/min | NO p50 ms | NO p99 ms | retries | rollbacks | consistent |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---|
-| sqlite-wal-full | 0.7 | yes | 2059 | 55082 | 0.53 | 4.33 | 0 | 262 | yes |
-| sqlite-wal-normal | 0.6 | yes | 2921 | 78183 | 0.26 | 9.58 | 0 | 364 | yes |
-| varaq-memory | 3.9 | yes | 14 | 362 | 28.16 | 52.96 | 0 | 6 | yes |
-| varaq-file | 5.0 | yes | 14 | 372 | 31.64 | 70.31 | 0 | 5 | yes |
-| varaq-file-eventual | 4.1 | yes | 14 | 388 | 26.01 | 55.03 | 0 | 7 | yes |
-| varaq-memory-si | 3.1 | yes | 14 | 384 | 26.34 | 53.80 | 0 | 7 | yes |
-| varaq-file-si | 4.8 | yes | 15 | 416 | 26.39 | 51.78 | 0 | 7 | yes |
+| sqlite-wal-full | 0.5 | yes | 2808 | 75187 | 0.39 | 3.53 | 0 | 350 | yes |
+| sqlite-wal-normal | 0.6 | yes | 3893 | 103879 | 0.21 | 6.97 | 0 | 493 | yes |
+| varaq-memory | 2.9 | yes | 965 | 25893 | 1.17 | 2.80 | 0 | 127 | yes |
+| varaq-file | 3.2 | yes | 769 | 20610 | 1.46 | 3.31 | 0 | 97 | yes |
+| varaq-file-eventual | 3.1 | yes | 923 | 24722 | 1.21 | 2.73 | 0 | 118 | yes |
+| varaq-memory-si | 2.9 | yes | 1095 | 29342 | 1.06 | 2.03 | 0 | 142 | yes |
+| varaq-file-si | 3.2 | yes | 794 | 21257 | 1.41 | 3.40 | 0 | 100 | yes |
 
 Four terminals, one per warehouse:
 
 | engine | load s | indexes | tx/s | New-Order/min | NO p50 ms | NO p99 ms | retries | rollbacks | consistent |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---|
-| sqlite-wal-full | 0.8 | yes | 1985 | 53430 | 0.54 | 4.95 | 0 | 250 | yes |
-| sqlite-wal-normal | 0.7 | yes | 3116 | 83918 | 0.32 | 19.19 | 0 | 417 | yes |
-| varaq-memory | 3.3 | yes | 13 | 331 | 116.54 | 1196.56 | 0 | 0 | yes |
-| varaq-file | 4.9 | yes | 12 | 326 | 115.85 | 1410.79 | 0 | 0 | yes |
-| varaq-file-eventual | 4.2 | yes | 13 | 341 | 115.63 | 1204.20 | 0 | 0 | yes |
-| varaq-memory-si | 3.1 | yes | 58 | 1591 | 26.88 | 52.32 | 0 | 14 | yes |
-| varaq-file-si | 4.6 | yes | 60 | 1652 | 26.04 | 48.60 | 2 | 14 | yes |
+| sqlite-wal-full | 0.6 | yes | 2814 | 75858 | 0.40 | 3.93 | 0 | 374 | yes |
+| sqlite-wal-normal | 0.6 | yes | 3967 | 106944 | 0.25 | 18.85 | 0 | 523 | yes |
+| varaq-memory | 2.7 | yes | 868 | 23396 | 4.56 | 13.58 | 0 | 109 | yes |
+| varaq-file | 3.6 | yes | 736 | 19795 | 5.42 | 14.83 | 0 | 89 | yes |
+| varaq-file-eventual | 3.0 | yes | 908 | 24466 | 4.35 | 13.09 | 0 | 115 | yes |
+| varaq-memory-si | 3.1 | yes | 3725 | 100472 | 1.22 | 2.86 | 159 | 477 | yes |
+| varaq-file-si | 3.5 | yes | 2789 | 75199 | 1.53 | 4.98 | 104 | 355 | yes |
 
-- **Varaq's snapshot isolation scales with terminals**: 15 → 60 transactions/s on 4 cores, with
-  2 conflicts in 1,800 transactions, and the consistency checks pass. Each terminal mostly writes
-  its own warehouse, so concurrent writers rarely touch the same key.
-- **SQLite does not**: 2,059 → 1,985 (WAL, `FULL`), because SQLite lets one transaction write at
-  a time. Varaq's default `Serializable` mode copies that model, and does not scale either
-  (14 → 13), but writers wait their turn in order: the 4-terminal New-Order p99 is 1.2–1.4 s.
-  Before the writer lock served waiters in arrival order, it was 4.8 s.
-- The tables are four times larger than with one warehouse, so each GlueSQL `UPDATE` scans four
-  times as much: one terminal drops from about 50 to 14 transactions/s. SQLite's per-transaction
-  cost does not depend on table size.
+- **With four terminals, Varaq on files keeps up with SQLite on files**: 2,789 transactions/s
+  under snapshot isolation, every commit forced, against 2,814 for SQLite with WAL and
+  `synchronous=FULL`. Varaq's snapshot isolation runs 3.5× as fast with four terminals as with
+  one (794 → 2,789), with 104 conflicts in about 84,000 transactions, and the consistency checks
+  pass: each terminal mostly writes its own warehouse, so concurrent writers rarely touch the
+  same key.
+- **SQLite does not scale with terminals** (2,808 → 2,814 with `FULL`), because it lets one
+  transaction write at a time. Varaq's default `Serializable` mode copies that model and does not
+  scale either (769 → 736 on files), but its writers wait their turn in order.
+- The tables are four times the size of one warehouse's and the one-terminal figures barely move
+  from the `tiny` table above: every keyed statement is a lookup now. On GlueSQL as released, where
+  each of those statements scanned a table four times as large, one terminal fell from about 50
+  to 12–15 transactions/s here, and four terminals under snapshot isolation reached 54–60.
 
-### TPC-C's own scale, one terminal
+### TPC-C's own scale, one terminal, 60 s
 
-1 warehouse, 100,000 items, 3,000 customers and 3,000 orders per district; SQLite for 30 s, the
-GlueSQL engines for 60 s.
+1 warehouse, 100,000 items, 3,000 customers and 3,000 orders per district.
 
 | engine | load s | indexes | tx/s | New-Order/min | NO p50 ms | NO p99 ms | retries | rollbacks | consistent |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---|
-| sqlite-memory | 1.6 | yes | 4913 | 132405 | 0.23 | 0.89 | 0 | 631 | yes |
-| sqlite-wal-full | 3.1 | yes | 1695 | 45927 | 0.60 | 6.90 | 0 | 237 | yes |
-| sqlite-wal-normal | 2.0 | yes | 2467 | 66980 | 0.31 | 10.90 | 0 | 333 | yes |
-| varaq-file | 18.6 | yes | 2 | 70 | 675.87 | 1228.68 | 0 | 0 | yes |
-| gluesql-redb | 19.7 | yes | 1 | 34 | 1496.18 | 2902.24 | 0 | 0 | yes |
+| sqlite-memory | 1.2 | yes | 5216 | 140616 | 0.20 | 1.11 | 0 | 1366 | yes |
+| sqlite-wal-full | 2.0 | yes | 2435 | 65630 | 0.42 | 5.66 | 0 | 628 | yes |
+| sqlite-wal-normal | 1.6 | yes | 3137 | 84464 | 0.26 | 8.32 | 0 | 811 | yes |
+| gluesql-memory | 5.9 | no | 7 | 203 | 0.90 | 1.73 | 0 | 1 | yes |
+| gluesql-sqlite-file | 33.4 | no | 13 | 365 | 8.12 | 15.70 | 0 | 3 | yes |
+| gluesql-redb | 10.9 | yes | 433 | 11682 | 2.30 | 4.75 | 0 | 121 | yes |
+| varaq-file | 11.2 | yes | 614 | 16548 | 1.40 | 3.10 | 0 | 177 | yes |
+| varaq-file-eventual | 9.8 | yes | 636 | 17144 | 1.27 | 3.06 | 0 | 182 | yes |
 
-With 100,000 stock rows, each New-Order's ten or so stock `UPDATE`s each scan 100,000 rows:
-GlueSQL engines fall to 1–2 transactions/s, while SQLite runs 17–27% slower than at the tiny
-scale. **GlueSQL, on any storage, cannot run TPC-C at its own scale.**
+On GlueSQL as released, each New-Order's ten or so stock `UPDATE`s each scanned 100,000 rows, and
+Varaq on files ran 2 transactions/s here, redb 1. With keyed `UPDATE`s, Varaq on files runs 614,
+about three-quarters of its rate at the `tiny` scale, and a quarter of SQLite's with every commit
+forced (2,435). GlueSQL's memory and SQLite storages, which have no secondary indexes, still
+cannot run TPC-C at this scale: every Payment by last name and every Stock-Level reads a whole
+table.
+
+## 3. Is Varaq set up right for this?
+
+Each Varaq store has a fixed number of workers, and each worker has its own log ring, snapshot
+slot and commit list; the adapter gives each connection a worker of its own. The TPC-C driver
+opens one worker per terminal, a 256 MiB buffer pool (65,536 pages) and a 64 MiB log ring per
+worker, and prints that setup with every run. One thing was wrong in the first round of
+results: the adapter never started Varaq's checkpointer thread, so the commit that crossed each
+checkpoint step wrote pages back itself before returning. `Options::checkpointer` now starts it
+for every store on files, and is on by default. The runs below change one setting at a time, on
+the keyed `UPDATE`/`DELETE` core, 30 s each unless marked. They were made in another session from
+section 2's tables, so compare them with each other.
+
+**The checkpointer thread** (varaq-file and varaq-file-eventual: tiny, one terminal; varaq-file-si:
+4 warehouses, 4 terminals), two runs each:
+
+| engine | off: tx/s | on: tx/s | off: NO p99 ms | on: NO p99 ms |
+|---|---|---|---|---|
+| varaq-file | 643, 692 | 694, 604 | 5.81, 4.78 | 3.64, 4.69 |
+| varaq-file-eventual | 820, 810 | 839, 739 | 4.12, 4.06 | 3.02, 3.55 |
+| varaq-file-si, 4 terminals | 2,223, 2,319 | 2,302, 1,809 | 9.08, 8.18 | 5.87, 7.99 |
+
+Throughput moves within run-to-run noise; the slowest New-Orders get faster, as they should when
+a commit no longer writes back pages. A 10 s profile puts a durable `COMMIT` at 480 µs without
+the thread and 454 µs with it.
+
+**Workers.** More workers than terminals changes nothing:
+
+| run | workers | varaq-file tx/s | varaq-memory tx/s |
+|---|---:|---:|---:|
+| tiny, one terminal | 1 | 563 | 753 |
+| tiny, one terminal | 4 | 615 | 774 |
+
+and with 4 warehouses and 4 terminals, varaq-file-si ran 2,028 transactions/s with 8 workers
+against 1,809–2,302 with 4.
+
+**Buffer pool**, at TPC-C's own scale (one terminal, 60 s), where the data file reaches about
+370 MiB:
+
+| pool | varaq-file tx/s | NO p50 ms | NO p99 ms |
+|---|---:|---:|---:|
+| 64 MiB | 408 | 2.11 | 5.35 |
+| 256 MiB (the default here) | 474 | 1.85 | 4.48 |
+| 1 GiB, the whole store | 463 | 1.89 | 4.54 |
+
+A pool of two-thirds of the store already runs as fast as one that holds all of it; a pool of a
+sixth of it costs about 14%.
+
+**Forced writes per commit.** Under `strace` for 8 s, varaq-file made 5,360 `fdatasync` calls for
+about 5,260 committed transactions (the rest are the load and checkpoints), and SQLite with WAL
+and `synchronous=FULL` 3,246 `fsync` calls for about 3,090: both force the log once per commit.
+A durable commit costs about 450 µs against 31–46 µs in memory, so nearly all of it is that one
+forced write.
+
+So the setup is not what holds Varaq back here: more workers, a larger pool or the checkpointer
+thread leave throughput within noise. On files, about three-quarters of a run is GlueSQL
+running statements and a quarter is the one forced write per commit.
 
 ## What it means
 
@@ -187,15 +306,17 @@ scale. **GlueSQL, on any storage, cannot run TPC-C at its own scale.**
   durable inserts), Varaq matches GlueSQL's in-memory storage and beats redb, sled and GlueSQL's
   SQLite storage, in memory and on files. On TPC-C it is the fastest GlueSQL storage, and the
   only one whose writers run concurrently.
-- **GlueSQL is what separates this from SQLite.** It scans for every `UPDATE` and `DELETE`
-  (about 90% of a TPC-C run), checks non-key `UNIQUE` columns with a scan, has no composite keys,
-  and spends about 40 µs to parse, plan and run a keyed `SELECT` that SQLite runs in 3.5 µs.
-- **The first fix belongs in GlueSQL**: planning `UPDATE`/`DELETE` with a primary-key `WHERE` as
-  a lookup, as it already does for `SELECT`. A rough estimate from the profile above, not a
-  measurement: at 18.8 `SELECT`s, 6.2 `INSERT`s and 8.1 `UPDATE`/`DELETE`s per transaction, with
-  a keyed update costing about a `SELECT` plus an `INSERT` (≈ 120 µs), a transaction would take
-  about 2.3 ms, some 400 transactions/s for one terminal: 8× today, still about 5× behind SQLite
-  with WAL.
-- **Concurrency is where Varaq can lead.** SQLite allows one writer; Varaq's snapshot isolation
-  let four TPC-C terminals run 4× as fast as one. Where write skew matters, the `Serializable`
-  default keeps SQLite's semantics instead.
+- **GlueSQL's scans for `UPDATE` and `DELETE` were the first thing to fix, and the vendored core
+  fixes them**: 9–14× on every storage with secondary indexes, and at TPC-C's own scale Varaq on
+  files went from 2 to 614 transactions/s. An earlier estimate from the profile put the gain at
+  about 8×, some 400 transactions/s; it measured higher.
+- **Concurrency is where Varaq leads.** With four terminals, Varaq on files under snapshot
+  isolation matches SQLite with WAL and `synchronous=FULL` (2,789 against 2,814 transactions/s),
+  both forcing every commit: SQLite allows one writer, Varaq's snapshot isolation let four run
+  side by side. Where write skew matters, the `Serializable` default keeps SQLite's semantics
+  instead, and SQLite's throughput with it.
+- **With one terminal, GlueSQL's cost per statement is what is left**: about 21 µs a keyed
+  `SELECT` against SQLite's 2.7 µs, so SQLite runs 2.8× as many durable transactions and 7.9× as
+  many in memory. Varaq's setup is not the cause (section 3). Closing that gap is work in
+  GlueSQL: a cheaper path per statement (reusing parsed and planned statements is one place to
+  look), composite keys, and `UNIQUE` checks that do not scan.
