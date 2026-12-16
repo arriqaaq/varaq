@@ -374,6 +374,12 @@ Varaq is designed using models, proofs and verifiers. Verifiers run the real eng
 simulation testing (DST) that replays crashes and rare interleavings from a seed, property tests,
 fault injection and more.
 
+Varaq is also tested from outside, every night, by [Tahqiq](https://github.com/arriqaaq/tahqiq)
+([unchanged.dev/tahqiq](https://unchanged.dev/tahqiq/)), a black-box tester for key-value stores.
+It runs Varaq in real processes under kills, power losses and I/O errors on a disk that loses data
+on purpose, records every operation, and checks the history against what Varaq promises. The
+driver it runs is in `integrations/tahqiq`; the configs are Tahqiq's `configs/varaq-*.toml`.
+
 This repository holds the code. The models, tests, proofs and verifiers are redacted from it. Code
 can now be regenerated from a description in days; the evidence that it is right cannot, so the
 code is open source and the evidence stays closed.
