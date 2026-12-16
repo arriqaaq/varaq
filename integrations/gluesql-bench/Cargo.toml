@@ -1,0 +1,39 @@
+[package]
+name = "varaq-gluesql-bench"
+description = "Benchmarks of varaq-gluesql against GlueSQL's other storages and SQLite"
+version = "0.0.1"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace: the storages compared here stay out of every other lock file.
+[workspace]
+
+[dependencies]
+varaq-gluesql = { path = "../gluesql" }
+gluesql-core = "0.21.0"
+gluesql_memory_storage = "0.21.0"
+gluesql-redb-storage = "0.21.0"
+gluesql-sqlite-storage = "0.21.0"
+# The version gluesql-sqlite-storage links, so both share one bundled SQLite.
+rusqlite = { version = "0.41.1", default-features = false, features = ["bundled"] }
+# The storage GlueSQL's benchmark was written for; deprecated, and built on gluesql-core 0.20.
+gluesql_sled_storage = "0.20.0"
+gluesql-core-020 = { package = "gluesql-core", version = "=0.20.0" }
+sled = "0.34"
+rand = { version = "0.8", features = ["small_rng"] }
+
+[dev-dependencies]
+criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "gluesql"
+harness = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.bench]
+lto = "thin"
+codegen-units = 1

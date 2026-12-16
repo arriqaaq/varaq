@@ -4,3 +4,5 @@
 /integrations/tahqiq/Cargo.lock
 /integrations/gluesql/target
 /integrations/gluesql/Cargo.lock
+/integrations/gluesql-bench/target
+/integrations/gluesql-bench/Cargo.lock
