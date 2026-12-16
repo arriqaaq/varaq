@@ -1,0 +1,14 @@
+# harness/examples/pop_probe.rs: 1,000,000 random 24-byte keys, 150-byte values, then 5,000
+# alternating pops (first, last, ...) in one write transaction, timed per 1,000.
+== VARAQ_CHUNK=5000 (the whole sample is one chunk)
+pops    0..1000:     58.7 us per pop
+pops 1000..2000:    167.0 us per pop
+pops 2000..3000:    291.1 us per pop
+pops 3000..4000:    414.0 us per pop
+pops 4000..5000:    577.2 us per pop
+== VARAQ_CHUNK=50 (a commit every 50 pops)
+pops    0..1000:     32.8 us per pop
+pops 1000..2000:     24.4 us per pop
+pops 2000..3000:     23.2 us per pop
+pops 3000..4000:     28.8 us per pop
+pops 4000..5000:     26.0 us per pop

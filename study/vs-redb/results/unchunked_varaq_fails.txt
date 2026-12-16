@@ -1,0 +1,6 @@
+     6.9 varaq insert: a log record needing 1019415541 bytes does not fit: 1019412821 free of 1291845632
+     6.9 
+     6.9 thread 'main' (2560) panicked at /root/.cargo/git/checkouts/redb-0aaddfafb2dcb04c/7f4d3d9/crates/redb-bench/src/lib.rs:127:43:
+     6.9 called `Result::unwrap()` on an `Err` value: ()
+     6.9 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+exit 101, peak RSS 8545 MiB, wall 9 s

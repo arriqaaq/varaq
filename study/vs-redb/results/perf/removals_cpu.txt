@@ -1,0 +1,15 @@
+# removals phase, cpu-clock profile (MODE=cpu); the phase printed: Removed 2575500 items in 56854ms (45.3K key/s)
+11521 samples at 199 Hz: harness thread 6273 (31.5 CPU-s), checkpointer 5248 (26.4 CPU-s)
+harness samples whose unwind stops before main (truncated): 42.6%
+harness thread, inclusive:
+   32.8%  Tree::insert_staged: install the removal in the leaf and log it
+   18.7%  Transaction::read_stored_into: read the stored tuple for the undo log
+   35.9%  Ack::wait: the chunk commits
+   35.3%    Db::collect: purge the acknowledged removals from the leaves
+    0.1%  the harness's own loop (fastrand)
+checkpointer thread, inclusive:
+   99.9%  Db::checkpoint_increment
+   72.9%    Tree::write_back_every_page: visit the pool's frames, write the dirty ones
+   16.5%      BufferFrame::page_id, as the visit checks each frame
+   34.8%      pwrite of the pages (FileExt::write_at)
+    3.8%    crc32c (page checksums)

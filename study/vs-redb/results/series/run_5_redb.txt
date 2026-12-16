@@ -1,0 +1,61 @@
+    22.8 redb: Bulk loaded 5000000 items in 22744ms (220K key/s)
+    22.9 redb: Wrote 1000 individual items in 193ms (5.17K txn/s)
+    27.0 redb: Wrote 100 batches of 1000 items in 4066ms (24.6K key/s)
+    28.3 redb: Wrote 50000 individual items in 1326ms (37.7K txn/s), with nosync
+    28.3 redb: len() in 0ms
+    35.6 redb: Random read 1000000 items in 2432ms (411K key/s), median of 3 runs
+    43.2 redb: Random range read 500000 x 10 elements in 2520ms (198K scan/s), median of 3 runs
+    47.2 redb: Random read (4 threads) 5151000 items in 3800ms (1.36M key/s)
+    52.4 redb: Random read (8 threads) 5151000 items in 4163ms (1.24M key/s)
+    58.1 redb: Random read (16 threads) 5151000 items in 3630ms (1.42M key/s)
+    66.1 redb: Random read (32 threads) 5151000 items in 3770ms (1.37M key/s)
+    84.2 redb: Removed 2575500 items in 18121ms (142K key/s)
+    85.9 redb: Retain removed 1287750 items in 1648ms (781K key/s)
+    93.3 redb: extract_if removed 429256 items in 703ms (610K key/s)
+    97.6 redb: Popped 500000 items in 583ms (857K key/s)
+   101.3 redb: file .tmpaL6yr1: length 4294971392 bytes, allocated 2903556096 bytes
+   101.3 redb: all files: length 4294971392 bytes, allocated 2903556096 bytes
+   107.3 redb (compacted): file .tmpaL6yr1: length 492974080 bytes, allocated 492982272 bytes
+   107.3 redb (compacted): all files: length 492974080 bytes, allocated 492982272 bytes
+   107.3 redb: Compacted in 6038ms
+   108.1 redb: Loaded 1000000 sorted items in 648ms (1.54M key/s)
+   108.9 result	redb	bulk load	219830.952
+   108.9 result	redb	individual writes	5173.010
+   108.9 result	redb	small batch writes	24588.323
+   109.0 result	redb	sorted inserts	1541160.673
+   109.0 result	redb	nosync writes	37705.704
+   109.0 result	redb	len()	0.000005
+   109.0 result	redb	random reads	411096.231
+   109.0 result	redb	random range reads	198392.595
+   109.0 result	redb	random reads (4 threads)	1355382.954
+   109.0 result	redb	random reads (8 threads)	1237218.431
+   109.0 result	redb	random reads (16 threads)	1418834.183
+   109.0 result	redb	random reads (32 threads)	1366239.450
+   109.0 result	redb	removals	142125.426
+   109.0 result	redb	retain	781246.059
+   109.0 result	redb	extract_if	609919.981
+   109.0 result	redb	pop	856719.397
+   109.0 result	redb	uncompacted size	4294971392
+   109.0 result	redb	compacted size	492974080
+   109.0 
+   109.0 |                                   | redb       |
+   109.0 |-----------------------------------|------------|
+   109.0 | bulk load (key/s)                 | 220K       |
+   109.0 | individual writes (txn/s)         | 5.17K      |
+   109.0 | small batch writes (key/s)        | 24.6K      |
+   109.0 | sorted inserts (key/s)            | 1.54M      |
+   109.0 | nosync writes (txn/s)             | 37.7K      |
+   109.0 | len()                             | 0ms        |
+   109.0 | random reads (key/s)              | 411K       |
+   109.0 | random range reads (scan/s)       | 198K       |
+   109.0 | random reads (4 threads) (key/s)  | 1.36M      |
+   109.0 | random reads (8 threads) (key/s)  | 1.24M      |
+   109.0 | random reads (16 threads) (key/s) | 1.42M      |
+   109.1 | random reads (32 threads) (key/s) | 1.37M      |
+   109.1 | removals (key/s)                  | 142K       |
+   109.1 | retain (key/s)                    | 781K       |
+   109.1 | extract_if (key/s)                | 610K       |
+   109.1 | pop (key/s)                       | 857K       |
+   109.1 | uncompacted size                  | 4.00 GiB   |
+   109.1 | compacted size                    | 470.14 MiB |
+exit 0, peak RSS 2916 MiB, wall 110 s

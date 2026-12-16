@@ -1,0 +1,24 @@
+[package]
+name = "vs-redb-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# redb's own benchmark harness (the BenchDatabase traits and the workload in
+# crates/redb-bench/src/lib.rs), redb itself at the same commit, and varaq from this branch.
+[dependencies]
+redb = { git = "https://github.com/cberner/redb", rev = "7f4d3d907ccc53992e19bb06369f4a271dadc88a" }
+redb-bench = { git = "https://github.com/cberner/redb", rev = "7f4d3d907ccc53992e19bb06369f4a271dadc88a" }
+varaq = { path = "../../../crates/varaq" }
+tempfile = "3.5.0"
+
+[[bench]]
+name = "redb_vs_varaq"
+harness = false
+
+# redb's own bench profile (release, plus debug info), for both engines.
+[profile.bench]
+debug = true
+
+# Not a member of the repository workspace.
+[workspace]

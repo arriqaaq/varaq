@@ -1,0 +1,9 @@
+# removals phase, context switches (MODE=offcpu); the phase printed: Removed 2575500 items in 55282ms (46.6K key/s)
+harness thread: 6214 switch-outs over 54.9 s
+switch-outs | time to the thread's next switch-out (the wait plus the run after it) | where
+     193 |   21.8 s | Db::make_room: wait for a checkpoint to free log-ring space
+    1805 |   17.1 s | wait for the log ring's mutex
+    2287 |   13.5 s | fdatasync of the log (Wal::flush)
+    1171 |    1.8 s | other
+      23 |    0.4 s | wait for another thread's log sync (SharedBarrier::park)
+     735 |    0.2 s | buffer pool's retired-frame mutex
