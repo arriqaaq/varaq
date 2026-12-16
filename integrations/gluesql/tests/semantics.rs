@@ -220,3 +220,38 @@ fn rows_larger_than_a_page_round_trip() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn renaming_onto_an_existing_table_is_refused() {
+    let db = Database::in_memory(options(Isolation::Serializable)).unwrap();
+    let mut glue = db.glue().unwrap();
+    glue.execute(
+        "CREATE TABLE a (id INTEGER PRIMARY KEY); CREATE TABLE b (id INTEGER PRIMARY KEY);",
+    )
+    .unwrap();
+    glue.execute("INSERT INTO a VALUES (1); INSERT INTO b VALUES (2), (3);").unwrap();
+    let message = storage_message(glue.execute("ALTER TABLE a RENAME TO b"));
+    assert!(message.contains("already exists"), "{message}");
+    assert_eq!(count(&mut glue, "SELECT COUNT(*) FROM b"), 2);
+    glue.execute("ALTER TABLE a RENAME TO c").unwrap();
+    assert_eq!(count(&mut glue, "SELECT COUNT(*) FROM c"), 1);
+}
+
+#[test]
+fn begin_immediate_waits_for_the_lock_and_is_never_stale() {
+    let db = Database::in_memory(options(Isolation::Serializable)).unwrap();
+    let (mut a, mut b) = (db.glue().unwrap(), db.glue().unwrap());
+    a.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, n INTEGER)").unwrap();
+    a.execute("INSERT INTO t VALUES (1, 0)").unwrap();
+
+    a.storage.begin_immediate().unwrap();
+    // b cannot take the lock while a holds it.
+    assert!(matches!(b.storage.begin_immediate(), Err(varaq_gluesql::StorageError::Busy)));
+    a.execute("UPDATE t SET n = 1 WHERE id = 1; COMMIT;").unwrap();
+
+    // Its snapshot follows the lock, so it reads a's write and its own write is accepted.
+    b.storage.begin_immediate().unwrap();
+    assert_eq!(count(&mut b, "SELECT n FROM t WHERE id = 1"), 1);
+    b.execute("UPDATE t SET n = 2 WHERE id = 1; COMMIT;").unwrap();
+    assert_eq!(count(&mut a, "SELECT n FROM t WHERE id = 1"), 2);
+}

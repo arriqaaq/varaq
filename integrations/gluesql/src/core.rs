@@ -221,6 +221,39 @@ impl VaraqStorage<'_> {
         }
     }
 
+    /// Begins a transaction that takes the writer lock before its snapshot, as SQLite's
+    /// `BEGIN IMMEDIATE` does: it waits for other writers up front, and its writes are never
+    /// refused as stale. End it with GlueSQL's `COMMIT` or `ROLLBACK`.
+    ///
+    /// Under [`Isolation::Snapshot`] there is no writer lock, and this is a plain `BEGIN`.
+    pub fn begin_immediate(&mut self) -> Result<()> {
+        if matches!(self.state, State::Active(_)) {
+            return Err(StorageError::NestedTransactionNotSupported);
+        }
+        let locks = self.database.isolation() == Isolation::Serializable;
+        if locks {
+            self.database.lock_writer()?;
+        }
+        // No other writer can commit while the lock is held, so this generation stays current.
+        let generation = self.database.generation();
+        let tx = match self.database.store().begin(self.worker) {
+            Ok(tx) => tx,
+            Err(e) => {
+                if locks {
+                    self.database.stop_writing(false);
+                }
+                return Err(e.into());
+            }
+        };
+        self.state = State::Active(Box::new(Active {
+            tx,
+            generation,
+            writer: locks,
+            tables: RefCell::default(),
+        }));
+        Ok(())
+    }
+
     pub(crate) fn commit_txn(&mut self) -> Result<()> {
         let State::Active(active) = std::mem::replace(&mut self.state, State::Idle) else {
             return Ok(());

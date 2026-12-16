@@ -2,6 +2,7 @@ use {
     crate::{StorageError, VaraqStorage},
     gluesql_core::prelude::Glue,
     std::{
+        collections::VecDeque,
         fs::{File, OpenOptions, TryLockError},
         path::Path,
         sync::{
@@ -166,6 +167,11 @@ impl Database {
         self.generation.load(Ordering::Acquire)
     }
 
+    /// Takes the writer lock, waiting up to the busy timeout for it.
+    pub(crate) fn lock_writer(&self) -> Result<()> {
+        self.writer.acquire(self.busy_timeout)
+    }
+
     /// Takes the writer lock for a transaction whose snapshot was taken after it saw
     /// `generation`. Refuses if another writer has committed since.
     pub(crate) fn start_writing(&self, generation: u64) -> Result<()> {
@@ -200,33 +206,56 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// A lock that is taken and given back by explicit calls, so a connection can hold it across
 /// statements and move between threads while holding it.
+///
+/// Waiters are served in the order they arrived: a connection that gives the lock back and asks
+/// again at once queues behind the others instead of taking it straight back.
 #[derive(Default)]
 struct WriterLock {
-    held: Mutex<bool>,
-    freed: Condvar,
+    state: Mutex<Queue>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct Queue {
+    held: bool,
+    next_ticket: u64,
+    waiting: VecDeque<u64>,
 }
 
 impl WriterLock {
     fn acquire(&self, timeout: Duration) -> Result<()> {
         let deadline = Instant::now() + timeout;
-        let mut held = lock(&self.held);
-        while *held {
+        let mut queue = lock(&self.state);
+        if !queue.held && queue.waiting.is_empty() {
+            queue.held = true;
+            return Ok(());
+        }
+        let ticket = queue.next_ticket;
+        queue.next_ticket += 1;
+        queue.waiting.push_back(ticket);
+        loop {
+            if !queue.held && queue.waiting.front() == Some(&ticket) {
+                queue.waiting.pop_front();
+                queue.held = true;
+                return Ok(());
+            }
             let now = Instant::now();
             if now >= deadline {
+                queue.waiting.retain(|&waiting| waiting != ticket);
+                // If this waiter was next, the one behind it may now take a free lock.
+                self.changed.notify_all();
                 return Err(StorageError::Busy);
             }
-            held = self
-                .freed
-                .wait_timeout(held, deadline - now)
+            queue = self
+                .changed
+                .wait_timeout(queue, deadline - now)
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
-        *held = true;
-        Ok(())
     }
 
     fn release(&self) {
-        *lock(&self.held) = false;
-        self.freed.notify_one();
+        lock(&self.state).held = false;
+        self.changed.notify_all();
     }
 }

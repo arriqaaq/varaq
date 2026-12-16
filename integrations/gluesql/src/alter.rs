@@ -15,6 +15,10 @@ impl VaraqStorage<'_> {
         let entry = self
             .table(table_name)?
             .ok_or_else(|| AlterTableError::TableNotFound(table_name.to_owned()))?;
+        // GlueSQL does not check the new name; taking it would orphan the other table's rows.
+        if self.table(new_table_name)?.is_some() {
+            return Err(StorageError::TableExists(new_table_name.to_owned()));
+        }
         let mut schema = entry.schema.clone();
         new_table_name.clone_into(&mut schema.table_name);
         self.writer()?.remove(&keys::schema(table_name))?;

@@ -34,6 +34,9 @@ pub enum StorageError {
     #[error("the store in {0} is open in another process")]
     Locked(PathBuf),
 
+    #[error("table already exists: {0}")]
+    TableExists(String),
+
     #[error("an index entry names a row that does not exist")]
     DanglingIndexEntry,
 
