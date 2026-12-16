@@ -122,6 +122,22 @@ therefore measure a different, weaker operation than redb's single atomic transa
 
 ## Why the write side is slow
 
+### Bytes written
+
+In five sampled runs (`scripts/sampler.py`, `scripts/phase_io.py`; `results/stall/`), varaq
+wrote 15–20× more bytes than redb in the timed write phases. Medians: redb over 2 runs, varaq
+over 5.
+
+| phase (timed part only) | redb | varaq | varaq ÷ redb |
+|---|---:|---:|---:|
+| bulk load (5M keys, 870 MB of keys and values) | 1.38 GB | 20.07 GB | 14.5× |
+| individual writes | 0.05 GB | 0.17 GB | 3.7× |
+| small batch writes | 0.78 GB | 0.57 GB | 0.7× |
+| nosync writes | 0.00 GB | 0.48 GB | — |
+| removals | 1.33 GB | 25.81 GB | 19.5× |
+| retain | 0.26 GB | 4.34 GB | 16.8× |
+| sorted inserts | 0.20 GB | 1.17 GB | 5.9× |
+
 ### Removals, retain and extract_if: waiting for checkpoints
 
 The removals phase was profiled in two separate runs (`scripts/perf_phase.sh`). No benchmark
@@ -199,11 +215,7 @@ acknowledged, and only below the oldest snapshot's watermark.
 ### Other rows
 
 - **Sorted inserts, 0.25×:** redb uses its appending cursor and varaq does ordinary inserts (see Setup).
-- **Run-to-run variance:** varaq's run 2 stalled twice:
-  - the repopulate after the pops took 36 s instead of 4 s;
-  - its sorted inserts ran at 77.2K/s instead of about 400K/s.
-
-  This is not explained. One guess is the ring wrapping while a checkpoint runs, but it has not been checked.
+- **Run-to-run variance:** varaq's run 2 stalled; see [below](#the-stalled-run-varaq-run-2).
 - **`len()`:** a scan of 5M keys on varaq, and a stored count on redb.
 - **Size:**
   - The harness adds up file lengths, so it reports 41.4 GiB for varaq. The log file holds 33 worker rings side by side, and only what has been written is allocated.
@@ -212,6 +224,32 @@ acknowledged, and only below the oldest snapshot's watermark.
 - **Memory:**
   - Each varaq worker's version tree has a pool of pool pages ÷ workers, so the store holds about twice the pool in memory (README, "Pool pages").
   - That makes about 8 GiB here, plus each worker's log buffer, for a peak RSS of 8.6 GiB. redb peaks at 2.8 GiB with the same 4 GiB cache setting.
+
+### The stalled run (varaq run 2)
+
+**What happened.** Run 2 is slow in one continuous window, about 176–235 s into the run:
+- the pop transaction took 9.8 s (other runs 5.1–6.6 s);
+- the repopulate after it took 36.3 s (other runs 3.6–4.9 s);
+- the sorted inserts took 13.1 s (other runs 2.3–3.7 s).
+
+Every phase before that window ran at its usual speed (`results/stall/steps.txt`).
+
+**Not reproduced.** Five more runs had `scripts/sampler.py` attached. 10 times a second, it
+reads every thread's state, syscall, wchan and, when blocked on I/O, kernel stack, plus the
+machine's CPU steal, dirty pages, PSI and disk counters. Three runs were varaq alone, and two
+followed a redb run, as run 2 did. All ran normally: repopulate 3.6–4.9 s, sorted inserts
+2.3–3.7 s.
+
+**What points to the disk:**
+1. **Both slow phases imply the same write rate.** In the sampled runs, the repopulate writes 2.07–2.34 GB at 500–575 MB/s, and the sorted inserts write 1.0–1.26 GB (`scripts/phase_io.py`). At run 2's durations, both come to about 60–90 MB/s, 6–9× below normal. That is what a device capped on throughput would produce. Extra engine work would not slow two different phases to the same byte rate.
+2. **The virtual disk holds I/O without answering.** Every sampled run has stretches of 0.3–1.3 s with requests in flight, the device busy, and nothing completing (`scripts/device_stalls.py`). In run v2, the main thread sat in `fdatasync` (`folio_wait_writeback`) for 0.8 s with 4 writes in flight and none completing (180.0–180.8 s into the run, during the sorted inserts).
+3. **The run before was slow too.** The redb run that came just before it (series run 1) was slow across the board: bulk load 149K/s against 220K/s, and reads 331K/s against 411–425K/s.
+4. **The mount.** The filesystem is ext4 mounted with `discard` and `nobarrier`. Deleting a run's files therefore issues discards that take seconds (`submit_bio_wait` under `unlinkat`, at the end of every sampled run).
+
+**Conclusion.** The most likely cause is the disk throttling for about a minute. That is not
+proven, because the original run had no sampler attached. The engine does make varaq far more
+exposed to this than redb, because it writes 15–20× more bytes in the same phases (see
+[Bytes written](#bytes-written)).
 
 ## Files
 
@@ -228,6 +266,10 @@ acknowledged, and only below the oldest snapshot's watermark.
 | `results/chunk5000/` | the run with 5,000-change chunks |
 | `results/perf/` | the removals profiles, summed |
 | `results/pop_probe.txt` | the pop probe |
+| `scripts/sampler.py`, `scripts/sampled_run.sh` | a run with /proc sampled 10 times a second |
+| `scripts/sample_view.py`, `scripts/phase_io.py`, `scripts/device_stalls.py` | that sampling as a timeline, as bytes written per step, and as the disk's unanswered stretches |
+| `results/stall/` | the five sampled varaq runs and two redb runs (`.jsonl.gz` samples), and `steps.txt` |
+| `harness/examples/pop_cost.rs` | pops for callgrind |
 
 ## Reproduce
 

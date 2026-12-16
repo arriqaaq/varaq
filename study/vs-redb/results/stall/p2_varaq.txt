@@ -1,0 +1,70 @@
+    38.2 varaq: one transaction committed as 101 chunks of up to 50000 changes
+    38.2 varaq: Bulk loaded 5000000 items in 33653ms (149K key/s)
+    38.5 varaq: Wrote 1000 individual items in 280ms (3.56K txn/s)
+    39.4 varaq: Wrote 100 batches of 1000 items in 952ms (105K key/s)
+    40.4 varaq: Wrote 50000 individual items in 1007ms (49.6K txn/s), with nosync
+    41.2 varaq: len() in 794ms
+    46.9 varaq: Random read 1000000 items in 1874ms (534K key/s), median of 3 runs
+    55.7 varaq: Random range read 500000 x 10 elements in 3012ms (166K scan/s), median of 3 runs
+    58.8 varaq: Random read (4 threads) 5151000 items in 2689ms (1.92M key/s)
+    61.9 varaq: Random read (8 threads) 5151000 items in 2198ms (2.34M key/s)
+    66.5 varaq: Random read (16 threads) 5151000 items in 2205ms (2.34M key/s)
+    73.8 varaq: Random read (32 threads) 5151000 items in 2170ms (2.37M key/s)
+   128.8 varaq: one transaction committed as 52 chunks of up to 50000 changes
+   128.9 varaq: Removed 2575500 items in 55144ms (46.7K key/s)
+   139.4 varaq: one transaction committed as 26 chunks of up to 50000 changes
+   139.5 varaq: Retain removed 1287750 items in 10585ms (122K key/s)
+   149.4 varaq: one transaction committed as 26 chunks of up to 50000 changes
+   155.9 varaq: one transaction committed as 9 chunks of up to 50000 changes
+   156.0 varaq: extract_if removed 429256 items in 6610ms (64.9K key/s)
+   159.6 varaq: one transaction committed as 9 chunks of up to 50000 changes
+   166.2 varaq: one transaction committed as 11 chunks of up to 50000 changes
+   166.2 varaq: Popped 5000 sampled items, estimated 500000 items in 203225ms (2.46K key/s)
+   171.1 varaq: one transaction committed as 11 chunks of up to 50000 changes
+   171.1 varaq: file catalog: length 10223616 bytes, allocated 10227712 bytes
+   171.1 varaq: file data: length 1795948544 bytes, allocated 1806368768 bytes
+   171.1 varaq: file log: length 42630905856 bytes, allocated 1291849728 bytes
+   171.1 varaq: file versions: length 11534336 bytes, allocated 11538432 bytes
+   171.1 varaq: all files: length 44448612352 bytes, allocated 3119984640 bytes
+   173.7 varaq: one transaction committed as 21 chunks of up to 50000 changes
+   173.7 varaq: Loaded 1000000 sorted items in 2275ms (440K key/s)
+   178.9 result	varaq	bulk load	148571.954
+   178.9 result	varaq	individual writes	3559.911
+   178.9 result	varaq	small batch writes	105027.379
+   178.9 result	varaq	sorted inserts	439518.923
+   178.9 result	varaq	nosync writes	49645.810
+   178.9 result	varaq	len()	0.793565
+   178.9 result	varaq	random reads	533598.447
+   178.9 result	varaq	random range reads	165964.906
+   178.9 result	varaq	random reads (4 threads)	1915094.169
+   178.9 result	varaq	random reads (8 threads)	2343260.344
+   178.9 result	varaq	random reads (16 threads)	2335137.461
+   178.9 result	varaq	random reads (32 threads)	2373018.691
+   178.9 result	varaq	removals	46704.920
+   178.9 result	varaq	retain	121656.849
+   178.9 result	varaq	extract_if	64940.271
+   178.9 result	varaq	pop	2460.321
+   178.9 result	varaq	uncompacted size	44448616448
+   178.9 result	varaq	compacted size	NA
+   178.9 
+   178.9 |                                   | varaq     |
+   178.9 |-----------------------------------|-----------|
+   179.0 | bulk load (key/s)                 | 149K      |
+   179.0 | individual writes (txn/s)         | 3.56K     |
+   179.0 | small batch writes (key/s)        | 105K      |
+   179.0 | sorted inserts (key/s)            | 440K      |
+   179.0 | nosync writes (txn/s)             | 49.6K     |
+   179.0 | len()                             | 794ms     |
+   179.0 | random reads (key/s)              | 534K      |
+   179.0 | random range reads (scan/s)       | 166K      |
+   179.0 | random reads (4 threads) (key/s)  | 1.92M     |
+   179.0 | random reads (8 threads) (key/s)  | 2.34M     |
+   179.0 | random reads (16 threads) (key/s) | 2.34M     |
+   179.0 | random reads (32 threads) (key/s) | 2.37M     |
+   179.0 | removals (key/s)                  | 46.7K     |
+   179.0 | retain (key/s)                    | 122K      |
+   179.0 | extract_if (key/s)                | 64.9K     |
+   179.0 | pop (key/s)                       | 2.46K     |
+   179.0 | uncompacted size                  | 41.40 GiB |
+   179.0 | compacted size                    | N/A       |
+exit 0, peak RSS 8766 MiB, wall 180 s

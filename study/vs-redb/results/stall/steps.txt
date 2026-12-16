@@ -1,0 +1,28 @@
+# seconds between consecutive output lines of each varaq run; run_2 is the stalled one
+step                                                 run_2     run_3     run_6        v1        v2        v3        p1        p2
+one transaction committed as 101 chunks of up         51.3      43.5      39.9      57.1      42.3      40.4      41.9      38.2
+Bulk loaded # in # (# key/s)                           0.0       0.1       0.0       0.0       0.0       0.0       0.0       0.0
+Wrote 1000 individual items in # (# txn/s)             0.2       0.2       0.3       0.3       0.3       0.3       0.3       0.3
+Wrote 100 batches of # in # (# key/s)                  1.1       0.9       1.0       1.1       1.0       1.0       0.9       0.9
+Wrote 50000 individual items in # (# txn/s), w         1.0       1.1       1.0       1.2       1.0       1.0       1.0       1.0
+len() in #                                             0.8       0.7       0.8       0.8       0.8       0.8       0.7       0.8
+Random read # in # (# key/s), median of 3 runs         5.9       6.5       5.3       5.7       6.5       5.9       5.8       5.7
+Random range read # 10 elements in # (# scan/s         8.5       8.8       7.8       7.7       9.4       8.3       7.7       8.8
+Random read (4 threads) # in # (# key/s)               2.8       2.8       3.0       2.7       3.1       2.9       2.7       3.1
+Random read (8 threads) # in # (# key/s)               3.7       3.3       4.0       3.6       3.3       3.3       3.2       3.1
+Random read (16 threads) # in # (# key/s)              5.1       4.7       4.7       5.4       5.5       5.5       4.3       4.6
+Random read (32 threads) # in # (# key/s)              7.3       6.6       7.1       7.3       7.8       8.5       6.2       7.3
+one transaction committed as 52 chunks of up t        58.6      58.1      57.8      62.7      58.6      63.5      57.1      55.0
+Removed # in # (# key/s)                               0.2       0.2       0.2       0.3       0.2       0.1       0.1       0.1
+one transaction committed as 26 chunks of up t        11.6      10.6      10.9      12.2      10.8      10.7      10.6      10.5
+Retain removed # in # (# key/s)                        0.1       0.2       0.1       0.2       0.1       0.2       0.1       0.1
+one transaction committed as 26 chunks of up t         9.1       9.1       8.7       9.7       8.8       9.2       9.0       9.9
+one transaction committed as 9 chunks of up to         4.3       3.7       5.3       3.8       4.1       3.9       3.6       6.5
+extract_if removed # in # (# key/s)                    0.1       0.1       0.1       0.1       0.1       0.1       0.1       0.1
+one transaction committed as 9 chunks of up to         4.3       3.6       3.6       3.7       4.0       4.0       3.8       3.6
+one transaction committed as 11 chunks of up t         9.8       5.8       6.0       5.7       5.6       6.1       5.1       6.6
+Popped 5000 sampled items, estimated # in # (#         0.0       0.0       0.0       0.0       0.0       0.0       0.0       0.0
+one transaction committed as 11 chunks of up t        36.3       3.9       3.9       4.1       4.1       4.5       3.6       4.9
+all files: length 44448612352 bytes, allocated         0.0       0.0       0.0       0.0       0.0       0.0       0.0       0.0
+one transaction committed as 21 chunks of up t        13.1       2.7       2.5       2.5       3.7       2.3       2.3       2.6
+Loaded 1000000 sorted items in # (# key/s)             0.0       0.0       0.0       0.0       0.0       0.0       0.0       0.0
