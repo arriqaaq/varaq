@@ -1,0 +1,29 @@
+# prev6 is round 5 (results/round5/cg_t5.out); t6 is round 6; no_eqfirst is round 6 with rp_off_eqfirst. Per op.
+
+get (phase_get, per op)
+                           prev6              t6      no_eqfirst
+  instructions           1471.05  1407.18  -4.3%  1471.05  +0.0%
+  data reads              276.19   268.95  -2.6%   276.19  +0.0%
+  L1d misses               13.01    13.02  +0.1%    13.01  +0.0%
+  LL misses                 5.16     5.16  +0.0%     5.16  -0.0%
+
+full scan, per key (phase_full_scan, per op)
+                           prev6              t6      no_eqfirst
+  instructions            141.20   141.20  +0.0%   141.20  +0.0%
+  data reads               47.18    47.18  +0.0%    47.18  +0.0%
+  L1d misses                1.05     1.05  -0.0%     1.05  -0.0%
+  LL misses                 1.04     1.04  +0.0%     1.04  +0.0%
+
+Range64, per scan (phase_range64, per op)
+                           prev6              t6      no_eqfirst
+  instructions          20344.62 20281.65  -0.3% 20342.62  -0.0%
+  data reads             5522.71  5516.92  -0.1%  5522.71  +0.0%
+  L1d misses              108.21   108.28  +0.1%   108.16  -0.0%
+  LL misses                88.26    88.27  +0.0%    88.27  +0.0%
+
+insert (phase_load_tree, per op)
+                           prev6              t6      no_eqfirst
+  instructions           5633.67  5665.84  +0.6%  5633.67  -0.0%
+  data reads             1210.02  1214.24  +0.3%  1210.02  -0.0%
+  L1d misses               98.53    98.38  -0.2%    98.29  -0.2%
+  LL misses                48.86    48.94  +0.2%    48.93  +0.2%

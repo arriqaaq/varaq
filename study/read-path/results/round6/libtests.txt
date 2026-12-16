@@ -1,0 +1,12 @@
+cargo test -p varaq --lib --release, every switch on:
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+the same, with all 21 rp_off_* cfgs set:
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+Mutations (each run against the unchanged tests, then reverted):
+- equals_at's loop bound 'i + 8 < n' -> 'i + 16 <= n' (the first draft's bug: a 9-15 byte
+  rest compares only its last eight bytes): latch::peek_tests::equals_at_matches_the_bytes FAILS.
+- the fast path returns Equal whenever equals_at answers (Some(_)), not only Some(true):
+  node::reader::search_tests::lower_bound_agrees_with_a_sorted_list FAILS.
+- the fast path without its 'len == needle.len()' check: the same search test FAILS.

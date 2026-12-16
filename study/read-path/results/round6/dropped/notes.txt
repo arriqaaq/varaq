@@ -1,0 +1,14 @@
+Round 6, tried and not kept. Get phase only (1.2M gets), per get, callgrind with the cache
+simulation, against round 5 (base_get.out, 1,471.05).
+
+coldnode_get.out, 1,454.30 (-16.8, -1.1%): the inner node's child lookup (child_of's slot decode
+and checks) moved into a #[cold] #[inline(never)] helper. It changes no work: the saving came
+from the register allocation of the inlined descent, which the helper's call boundary steers.
+Data reads rose from 276.19 to 279.30, and misses did not move (13.01 L1d, 5.16 LL). Dropped as
+an over-optimisation: a gain that depends on coaxing one compiler's register allocator, with no
+change to what the code does, can vanish on the next compiler or the next edit.
+
+With the equality-first compare on top, a get took 1,378.67 (q_t6b, not saved), against 1,407.18
+for the equality-first compare alone: the two savings added up.
+
+Not tried: tightening peek_words's loop (the value copy, 76.5 per get), for the same reason.

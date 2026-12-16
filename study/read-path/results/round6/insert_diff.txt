@@ -1,0 +1,17 @@
+# Insert phase (1M inserts, phase_load_tree), instruction-level runs: t6 against no_eqfirst, by innermost varaq function, per insert.
+# A label without a file (lower_bound_slot<512>) is code with no source line: register moves and spills.
+total per op: 5665.85 vs 5633.67 (+32.18)
+    +30.93  lower_bound_slot<512>
+     -3.43  varaq/src/node/reader.rs:lower_bound_slot
+     -2.75  <varaq::tree::Tree>::descend
+     +2.48  varaq/src/tree.rs:descend_trailed
+     +2.00  varaq/src/tree/insert.rs:insert_expecting
+     +1.99  varaq/src/latch.rs:equals_at
+     +1.51  varaq/src/node/reader.rs:cmp_key_past_head
+     -1.14  varaq/src/node/reader.rs:key_wide
+     +1.08  varaq/src/latch.rs:word_or_zero
+     -0.96  varaq/src/tree/insert.rs:insert_staged
+     -0.47  varaq/src/node/reader.rs:lower_bound_counted
+     +0.40  <varaq::latch::HybridLatch<varaq::node::Node, 512>>::equals_at
+     +0.36  varaq/src/latch.rs:funnel
+     +0.33  cmp_key_past_head<512>

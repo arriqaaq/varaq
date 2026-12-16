@@ -77,6 +77,12 @@ child is acted on before the one check. Round 5 also decodes a leaf hit's slot o
 1,471 instructions (−5.9% on round 4, −61.9% on main), and inserts by 1.3%. Misses do not move.
 Five further cuts tried in round 5 all added instructions.
 
+[Round 6](#round-6-equality-first-at-a-head-tie) has a leaf hit ask whether the keys are equal,
+eight bytes at a time, before it asks for their order. A get drops to 1,407 instructions (−4.3% on
+round 5, −63.5% on main), and Range64 by 0.3%. Inserts take 0.6% more: a new key that ties on a
+head pays for the failed check, and for register moves around the larger search. Misses do not
+move. A cut that only steered the compiler's register allocation was not kept.
+
 Correctness checks (details in [Correctness](#correctness-round-1)):
 - three exhaustive unit tests;
 - a differential test against `BTreeMap` that exercises both scan paths;
@@ -843,18 +849,143 @@ Correctness of round 5:
 Round 5 was not timed. A 6% cut in instructions is inside this VM's ±25% single-thread noise (see
 [Wall clock after round 4](#wall-clock-after-round-4)).
 
+## Round 6: equality first at a head tie
+
+A get searches its leaf for a key that is there, so the probe that finds it ties on the 4-byte
+head. Up to round 5, that tie went to the ordered compare. It builds the rest of both keys as
+big-endian 16-byte words (`key_wide`, `wide_at`) and compares them as numbers (`cmp_wide`). At the
+hit, the answer is nearly always "equal", and equality does not need the byte order. Round 6 asks
+for equality first. One switch:
+
+| switch | change |
+|---|---|
+| `rp_off_eqfirst` | 21. On a head tie, keys of the same length are first compared for equality, eight bytes at a time |
+
+**21. Equality first (`node/reader.rs:398` `cmp_key_past_head`; `latch.rs:238` `equals_at`).**
+After a head tie, when the stored key and the needle have the same length, the search asks
+`equals_at` whether the stored bytes past the head equal the needle's. It reads them eight bytes
+at a time, each read one funnel shift of two latch words (as `peek` does). The last eight bytes
+overlap the ones before them, so there is no mask and no partial word. The bytes are compared as
+stored, with no swap. If every chunk matches, the keys are equal and the search returns `Equal`.
+Otherwise, or if the rest is under eight bytes, or past the page (`equals_at` returns `None`), the
+search falls back to the ordered compare, unchanged.
+
+Why this is sound:
+- **Same invariant.** `cmp_key_past_head` has one caller, `lower_bound_slot` (`reader.rs:281`). It
+  runs only after the slot's head field equals the needle's head, with both keys at least four
+  bytes long. The ordered path it skips relies on the same invariant: that the head field holds
+  the stored key's first four bytes. So "lengths equal, heads equal, bytes four onward equal"
+  means the keys are equal, as the ordered compare would have found.
+- **Torn reads.** A torn read can give a wrong answer either way. A wrong one misplaces the
+  search's result, as a torn read in the ordered compare already could. The caller's recheck of
+  the latch then fails, and the read restarts.
+- **Reads stay in the page.** `equals_at` checks its range against the page and returns `None`
+  past it. Its words come from `word_or_zero`, as the head reads do. It adds no `unsafe`.
+- **Tests.** `latch::peek_tests::equals_at_matches_the_bytes` checks every offset and length on a
+  six-word page:
+  - a length under eight gives `None`;
+  - equal bytes give `Some(true)`;
+  - each single changed byte gives `Some(false)`;
+  - a range past the page gives `None`.
+
+  The first draft's loop needed sixteen bytes left to take a chunk, so a 9 to 15-byte rest
+  compared only its last eight; the test fails on it.
+  `search_tests::lower_bound_agrees_with_a_sorted_list` fails on two mutations of the fast path:
+  - `Equal` whenever `equals_at` answers at all;
+  - the length check dropped.
+
+  Both are in `results/round6/libtests.txt`.
+
+Callgrind (`results/round6/summary.txt`). `prev6` is round 5's run (`results/round5/cg_t5.out`,
+copied as `cg_prev6.out`). Round 6 built with `rp_off_eqfirst` (`no_eqfirst`) matches round 5
+exactly in the get, full-scan and insert phases, and within 2.0 instructions per Range64 scan.
+
+| per op | round 5 | round 6 | change |
+|---|---:|---:|---:|
+| get | 1,471.1 | **1,407.2** | **−63.9 (−4.3%)** |
+| full scan, per key | 141.2 | 141.2 | 0 |
+| Range64, per scan | 20,344.6 | 20,281.7 | −63.0 (−0.3%) |
+| insert (tree load) | 5,633.7 | 5,665.8 | **+32.2 (+0.6%)** |
+
+Misses do not move: a get takes 13.02 L1d and 5.16 LL misses (13.01 and 5.16 in round 5). Data
+reads per get fall from 276.2 to 269.0. Range64's seek ties at its start key, as a get does, and
+saves the same 63.
+
+Most of a get's saving is at the leaf. Counted by machine-code function, inlined code included
+(instruction-level runs, `cgi_t6_get.out` against round 5's `cgi_t5_get.out`):
+- `lookup_into`, which holds the leaf's search and value copy, falls from 423.6 to 345.8 per get.
+- `descend`, which holds the inner levels' search, grows from 936.9 to 946.7. An inner node rarely
+  ties on a head (about 0.07 tie compares per get), so there the fast path is code that seldom
+  runs, and it costs a little in the code around it.
+
+**Inserts pay 32.2 more** (`results/round6/insert_diff.txt`, instruction-level runs of the load
+phase, `cgi_t6_load.out` against `cgi_no_eqfirst_load.out`). A new key's search ties on a head only
+when a neighbour shares it. Then the equality check fails and the ordered compare runs as before.
+The check's own lines are 5.7 per insert (`equals_at` 2.4, its word reads 1.1, the funnel 0.4,
+`cmp_key_past_head` 1.8), and the code around them moves a few instructions each way, −4.4 in
+all. The other 30.9 are instructions with no source line in the inlined leaf search
+(`lower_bound_slot<512>`): register moves and spills, because the tie branch grew. Taking those back would mean steering the compiler's register allocation, which
+round 6 does not do (see below). So the trade is 63.9 fewer instructions per get and per range
+seek, for 32.2 more per insert.
+
+**Under eviction** (`results/round6/smallpool/`), the get phase with a 16,384-frame pool, per get:
+
+| | instructions | L1d misses | LL misses |
+|---|---:|---:|---:|
+| round 5 | 3,548.8 | 37.92 | 24.47 |
+| round 6 | 3,485.7 | 37.92 | 24.48 |
+
+That is the same 63 saved (−1.8%), with the same misses. `no_eqfirst` takes 3,548.8.
+
+Where a get's instructions go now (`results/round6/attribution_t6_get.txt`):
+
+| per get | round 5 | round 6 | vmcache |
+|---|---:|---:|---:|
+| in-node search | 800.0 | 732.3 | 553.4 |
+| descent loop, retry and error plumbing | 229.4 | 233.1 | 42 |
+| page-id translation + latch | 187.0 | 187.0 | 185 |
+| leaf value copy | 180.6 | 180.7 | 39.9 |
+| parent hint | 30.0 | 30.0 | 0 |
+| node kind, harness | 44.0 | 44.0 | 36 |
+| **total** | **1,471.1** | **1,407.2** | **856.4** |
+
+The get's misses by category (`results/round6/misses_t6_get_*.txt`) are round 5's.
+
+Tried in round 6 and not kept (`results/round6/dropped/notes.txt`):
+- **The inner node's child lookup in a `#[cold]`, never-inlined helper**: 16.8 fewer per get. It
+  changes no work; the gain came from how the helper's call boundary steered the register
+  allocation of the inlined descent. A gain like that can vanish with the next compiler or the next
+  edit, so it was dropped as an over-optimisation.
+- **A tighter `peek_words` loop** for the value copy: not tried, for the same reason.
+
+Correctness of round 6:
+- unit tests: the new `equals_at` test, and the search test against two mutations, as above. All
+  lib tests pass with every switch on (9) and with all 21 off (8) (`results/round6/libtests.txt`);
+- the differential test, seeds 1–20 at a 256-frame pool, all OK (`results/round6/difftest.txt`);
+- Tahqiq on stress-evict, stress-contended, stress-large and io-error-evict, 50 runs each, because
+  the change is in what every read and write searches with: 200 of 200 valid
+  (`results/round6/tahqiq.txt`);
+- the measured binaries' machine code (`.text`) is byte for byte that of a build of the committed
+  source;
+- `cargo fmt --check` and `cargo clippy --workspace --all-targets` clean, with the switches on and
+  with `rp_off_eqfirst`.
+
+Round 6 was not timed: a 4% cut in a get's instructions is inside this VM's ±25% single-thread
+noise.
+
 ## How low a get can go
 
-Five rounds took a get from main's 3,857 instructions to 1,471 (−61.9%). vmcache, with the same
-node design, takes 856. Here is what is left after round 5, by category, and what closing each gap
-would take (`results/round5/attribution_t5_get.txt`):
+Six rounds took a get from main's 3,857 instructions to 1,407 (−63.5%). vmcache, with the same
+node design, takes 856. Here is what is left after round 6, by category, and what closing each gap
+would take (`results/round6/attribution_t6_get.txt`; the splits inside a row are round 5's, from
+`results/round5/attribution_t5_get.txt`, where round 6 did not change that row):
 
-| per get | round 5 | vmcache | gap | what the gap is |
+| per get | round 6 | vmcache | gap | what the gap is |
 |---|---:|---:|---:|---|
 | page-id translation + latch | 187 | 185 | +2 | At the floor of PrediCache's design: a hash, one frame-word check and a version sample per level. vmcache pays for translation in the TLB instead, which callgrind does not count. |
-| in-node search | 800 | 553 | +247 | Same node layout and hints. Safe Rust's cost per read: every word is an atomic load with a bounds check (`word_or_zero`, `pair_at`, `checked_slot`: 112 of the 800), and a 4-byte head comes out of an 8-byte word by shift. Unchecked reads need `unsafe`, which the crate denies outside `latch.rs` and `pool.rs`; SIMD over the heads needs `core::arch`, also `unsafe`. Since round 5 this row also holds the leaf hit's slot decode. |
-| leaf value copy | 181 | 40 | +141 | The 32-byte copy itself is 77.5 (`peek`: atomic word loads joined by funnel shifts). vmcache calls `memcpy`, which Rust cannot use on a page another thread may be writing. Of the other 103, about 64 are in `lookup_into` (its entry and exit, register saves, and the sink's std code inlined there) and about 34 are `read_entry`'s own steps. |
-| descent loop, retry and error plumbing | 229 | 42 | +187 | The out-of-line descent's entry and exit, with its `Result<Leaf, Stop>` returned through memory: 61. The per-level loop: 125, about 30 a level (decode the child id, recheck the route, record the parent hint, branch on leaf or inner, the fence flag, the promotion test). The retry loop and its error path: 31. The named-frame check: 12, which lets translation skip the table (round 2). |
+| in-node search | 732 | 553 | +179 | Same node layout and hints. Safe Rust's cost per read: every word is an atomic load with a bounds check (`word_or_zero`, `pair_at`, `checked_slot`: 119 of the 732), and a 4-byte head comes out of an 8-byte word by shift. Unchecked reads need `unsafe`, which the crate denies outside `latch.rs` and `pool.rs`; SIMD over the heads needs `core::arch`, also `unsafe`. This row also holds the leaf hit's slot decode (round 5) and, since round 6, the hit's equality check (`equals_at`, 20.5) in place of the ordered compare. |
+| leaf value copy | 181 | 40 | +141 | The 32-byte copy itself is about 77 (`peek`: atomic word loads joined by funnel shifts). vmcache calls `memcpy`, which Rust cannot use on a page another thread may be writing. Of the other 103, about 64 are in `lookup_into` (its entry and exit, register saves, and the sink's std code inlined there) and about 34 are `read_entry`'s own steps. |
+| descent loop, retry and error plumbing | 233 | 42 | +191 | The out-of-line descent's entry and exit, with its `Result<Leaf, Stop>` returned through memory: 61. The per-level loop: 125, about 30 a level (decode the child id, recheck the route, record the parent hint, branch on leaf or inner, the fence flag, the promotion test). The retry loop and its error path: 31. The named-frame check: 12, which lets translation skip the table (round 2). Round 6 adds 4 here, register moves around the grown search. |
 | parent hint | 30 | 0 | +30 | varaq's own: eviction finds a page's parent through it. vmcache and PrediCache keep no parent hint. |
 | node kind, harness | 44 | 36 | +8 | |
 
@@ -862,11 +993,14 @@ Round 5 removed the descent's checks that only C++ needs. What remains is what L
 PrediCache also do: one recheck of the parent per level after the child's latch, the frame check,
 and the version samples. Round 5 also showed that the remaining plumbing is not call overhead or a
 missing inline. Inlining the descent into the get costs 126 more, a first try outside the retry loop
-17 to 30 more, and packing the hint 3 more. What is left, by size:
+17 to 30 more, and packing the hint 3 more. Round 6 took the one cut left in the search that changes
+what the code does, not how it compiles: the hit asks for equality, not order. What is left, by
+size:
 - The search's bounds-checked reads and the copy's atomic loads need `unsafe` to go further.
 - The descent's 61 of entry and exit and its 30 or so a level are implementation. A smaller `Leaf`,
-  returned in registers, might cut the first; that was not tried. Each cut tried in round 5 beyond
-  the four kept ones added instructions.
+  returned in registers, might cut the first; that was not tried. Each cut tried in rounds 5 and 6
+  beyond the kept ones either added instructions or only steered the compiler's register
+  allocation (the cold helper, −16.8, not kept).
 - The parent hint (30) and the named-frame check (12) are varaq's design.
 
 ## Wall clock after round 4
@@ -1013,6 +1147,34 @@ git worktree add /tmp/r4 c3eba14
 cd /tmp/r4/study/read-path && BIN=/tmp/rp KIND=vg scripts/build_ab.sh prev5
 ```
 
+Round 6's builds. `prev6` is round 5's `t5` run, copied into `results/round6/`:
+
+```bash
+BIN=/tmp/rp KIND=vg scripts/build_ab.sh t6 no_eqfirst=rp_off_eqfirst
+```
+
+```bash
+OUT=results/round6 scripts/cg_ab.sh t6=/tmp/rp/layers_t6_vg no_eqfirst=/tmp/rp/layers_no_eqfirst_vg
+```
+
+```bash
+python3 scripts/cg_ab_summary.py results/round6 prev6 t6 no_eqfirst
+```
+
+The insert phase's instruction-level runs, and their per-function diff:
+
+```bash
+for b in t6 no_eqfirst; do valgrind --tool=callgrind --dump-instr=yes --compress-pos=no \
+  --collect-atstart=no --toggle-collect=layers::phase_load_tree \
+  --callgrind-out-file=/tmp/rp/cgi_${b}_load.out /tmp/rp/layers_${b}_vg --mode tree --phases get \
+  --ops 1 --threads 1; done
+```
+
+```bash
+python3 scripts/cg_fndiff.py 1000000 /tmp/rp/cgi_t6_load.out /tmp/rp/layers_t6_vg \
+  /tmp/rp/cgi_no_eqfirst_load.out /tmp/rp/layers_no_eqfirst_vg
+```
+
 Round 4's wall clock adds round 3's code as a fifth engine, and a single-thread get A/B. vmcache
 is `harness/vmcache_layers.cpp` from branch `claude/perf-study-vs-cbtree`, built with its
 `results/vmcache/README.md` line; main is the layers bench built against `12f187d`'s own
@@ -1123,8 +1285,13 @@ vmcache's run (`results/callgrind/cgi_vmcache_get.*`) toggles on `phase_get` in
 - `results/round5/`: round 5's A/B runs, summary and one-switch-off table, the switches-off build
   (`off5/`), the run under eviction (`smallpool/`), the get's attribution and misses, the difftest
   (seeds 1–20), the lib tests, Tahqiq, and the changes it dropped (`dropped/`, with `notes.txt`).
+- `results/round6/`: round 6's A/B runs and summary (with `no_eqfirst`), the run under eviction
+  (`smallpool/`), the get's attribution and misses, the insert phase's instruction-level runs and
+  their per-function diff (`insert_diff.txt`), the difftest (seeds 1–20), the lib tests and
+  mutations, Tahqiq, and the cut it did not keep (`dropped/`, with `notes.txt`).
 - `scripts/placement_sim.py`: pages shut out of their preferred frame, `mix` against `spread`.
 - `scripts/cg_totals.py`: per-op totals of callgrind runs that cover one phase.
+- `scripts/cg_fndiff.py`: per-function difference of two instruction-level runs.
 - `results/round4/wallclock/`: the five-engine rotation (`runs/`, `summary.txt`) and the
   single-thread get A/B (`gets/`, `gets_summary.txt`).
 - `scripts/get_ab.sh`, `get_ab_summary.py`: single-thread get A/B in rotating order.
@@ -1138,13 +1305,17 @@ vmcache's run (`results/callgrind/cgi_vmcache_get.*`) toggles on `phase_get` in
   Veil model would need the same change.
 - **Search.** `Through` dispatch and `slot_fields`: done in
   [Round 3](#round-3-the-search-and-its-plumbing); the hint scan, in
-  [Round 4](#round-4-pages-in-their-preferred-frame). What is left of the search's gap to vmcache
-  (795 against 553 per get) is mostly safe Rust's per-read bounds checks, which only unchecked
+  [Round 4](#round-4-pages-in-their-preferred-frame); the hit's equality check, in
+  [Round 6](#round-6-equality-first-at-a-head-tie). What is left of the search's gap to vmcache
+  (732 against 553 per get) is mostly safe Rust's per-read bounds checks, which only unchecked
   reads would remove (see [How low a get can go](#how-low-a-get-can-go)).
 - **Plumbing and the value sink**: round 5 removed 80 instructions of plumbing and 13 of the value
   sink per get. What is left, and what of it is design, is in
   [How low a get can go](#how-low-a-get-can-go).
-- **Wall clock for round 5**: not run (a 6% instruction cut is inside this VM's noise).
+- **Wall clock for rounds 5 and 6**: not run (cuts of 6% and 4% in a get's instructions are
+  inside this VM's noise).
+- **Round 6's insert cost** (+32.2 per insert, mostly register moves in the inlined leaf search):
+  left as it is, since taking it back means steering the compiler.
 - **The first leaf of a scan** still goes through the chunked path, and so does a leaf whose hop
   fails (sibling not resident), which happens under memory pressure.
 - **Range64's extra misses** (see [What it costs](#what-it-costs)).

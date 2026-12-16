@@ -1,0 +1,5 @@
+# get phase (1.2M gets), pool 16,384 frames for a tree of 21,416 pages, per get. prev6 is results/round5/smallpool/cg_t5_p16384.out
+                 instructions data reads L1d misses LL misses
+           prev6      3548.76     858.64      37.92     24.47
+              t6      3485.69     851.61      37.92     24.48
+      no_eqfirst      3548.76     858.64      37.92     24.48

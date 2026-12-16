@@ -1,0 +1,13 @@
+==23072== Callgrind, a call-graph generating cache profiler
+==23072== Copyright (C) 2002-2017, and GNU GPL'd, by Josef Weidendorfer et al.
+==23072== Using Valgrind-3.22.0 and LibVEX; rerun with -h for copyright info
+==23072== Command: /tmp/claude-0/s/479831670595/scratchpad/rp/r6fin/layers_no_eqfirst_vg --mode tree --phases get --ops 1 --threads 1
+==23072== 
+==23072== For interactive control, run 'callgrind_control -h'.
+L1 tree: load 22967 ops/s (43541 ns/op) | tree pages=21418 leaves=21149 (83.7 MiB, 47.3 keys/leaf, 87.7 B/key)
+L1 tree: get 1 thread     0.01M ops/s 122204.0 ns/op (sink=118)
+==23072== 
+==23072== Events    : Ir
+==23072== Collected : 5633669158
+==23072== 
+==23072== I   refs:      5,633,669,158
