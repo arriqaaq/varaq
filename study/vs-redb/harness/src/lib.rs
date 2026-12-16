@@ -14,9 +14,8 @@
 //! - `len` counts keys with `Transaction::scan_keys` (varaq keeps no count);
 //! - `retain` and `extract_if` scan, then remove what the predicate picked, in the same
 //!   transaction;
-//! - `pop_first` reads the first entry and removes it;
-//! - `pop_last`: varaq has no reverse scan, so the last key is found with forward seeks
-//!   (`last_key`);
+//! - `pop_first` reads the first entry and removes it; `pop_last` reads the last entry with
+//!   `Transaction::scan_desc_limit` (branch `claude/scan-desc`) and removes it;
 //! - `insert_sorted` is the trait's default (ordinary inserts): varaq has no append path;
 //! - `compact` is not supported (the harness reports N/A).
 //!
@@ -418,65 +417,6 @@ pub struct VaraqInserter<'txn, 'db> {
     w: &'txn mut VaraqWriteTransaction<'db>,
 }
 
-/// The first visible key at or after `from`.
-fn first_at_or_after(txn: &Transaction<'_>, from: &[u8]) -> Result<Option<Vec<u8>>, ()> {
-    let mut got = None;
-    txn.scan_keys(from, 0, 1, |k| {
-        got = Some(k.to_vec());
-        Step::Stop
-    })
-    .map_err(failed("seek"))?;
-    Ok(got)
-}
-
-/// The last visible key, found with forward seeks only. The last key L starts with `prefix`,
-/// and `best` is a key with L >= best that starts with `prefix`. Each round first asks whether
-/// anything follows `best` (one seek; nothing does once `prefix` names L alone), and if
-/// something does, fixes L's next byte by a binary search over seeks to prefix + [b], jumping
-/// ahead whenever a seek lands on a key with a larger byte there.
-fn last_key(txn: &Transaction<'_>) -> Result<Option<Vec<u8>>, ()> {
-    let Some(mut best) = first_at_or_after(txn, b"")? else {
-        return Ok(None);
-    };
-    let mut prefix: Vec<u8> = Vec::new();
-    let mut probe: Vec<u8> = Vec::new();
-    loop {
-        probe.clear();
-        probe.extend_from_slice(&best);
-        probe.push(0);
-        match first_at_or_after(txn, &probe)? {
-            None => return Ok(Some(best)),
-            Some(next) if !next.starts_with(&prefix) => {
-                // Cannot happen while L starts with prefix and next <= L.
-                eprintln!("varaq last_key: lost the prefix");
-                return Err(());
-            }
-            Some(next) => best = next,
-        }
-        let d = prefix.len();
-        let (mut lo, mut hi) = (u32::from(best[d]), 255u32);
-        while lo < hi {
-            let mid = (lo + hi).div_ceil(2);
-            probe.clear();
-            probe.extend_from_slice(&prefix);
-            probe.push(u8::try_from(mid).unwrap_or(u8::MAX));
-            match first_at_or_after(txn, &probe)? {
-                Some(k) if k.starts_with(&prefix) && k.len() > d => {
-                    lo = u32::from(k[d]).max(mid);
-                    best = k;
-                }
-                _ => hi = mid - 1,
-            }
-        }
-        prefix.push(u8::try_from(lo).unwrap_or(u8::MAX));
-        if !best.starts_with(&prefix) {
-            probe.clear();
-            probe.extend_from_slice(&prefix);
-            best = first_at_or_after(txn, &probe)?.ok_or(())?;
-        }
-    }
-}
-
 impl BenchInserter for VaraqInserter<'_, '_> {
     type Output<'out>
         = Vec<u8>
@@ -514,12 +454,18 @@ impl BenchInserter for VaraqInserter<'_, '_> {
     }
 
     fn pop_last(&mut self) -> BenchPopResult<'_, Self> {
-        let Some(key) = last_key(self.w.txn())? else {
-            return Ok(None);
-        };
-        let value = self.w.txn().get(&key).map_err(failed("get"))?.ok_or(())?;
-        self.remove(&key)?;
-        Ok(Some((key, value)))
+        let mut last = None;
+        self.w
+            .txn()
+            .scan_desc_limit(None, 1, |k, v| {
+                last = Some((k.to_vec(), v.to_vec()));
+                Step::Stop
+            })
+            .map_err(failed("scan_desc"))?;
+        if let Some((key, _)) = &last {
+            self.remove(key)?;
+        }
+        Ok(last)
     }
 
     fn retain<F: FnMut(&[u8], &[u8]) -> bool>(&mut self, mut predicate: F) -> Result<u64, ()> {

@@ -1,0 +1,44 @@
+# study/vs-redb/harness/examples/pop_chunk.rs 50000 5000, VARAQ_CHUNK=50000: 1M keys, one benchmark-sized chunk of pops.
+# base = claude/read-path-fixes (pop_last by forward seeks), desc = claude/scan-desc. One process at a time.
+== desc VARAQ_CHUNK=50000, 50,000 alternating pops on 1M keys
+varaq: one transaction committed as 21 chunks of up to 50000 changes
+pops      0..  5000:     42.5 us per pop
+pops   5000.. 10000:    169.7 us per pop
+pops  10000.. 15000:    249.4 us per pop
+pops  15000.. 20000:    394.4 us per pop
+pops  20000.. 25000:    520.6 us per pop
+pops  25000.. 30000:    564.5 us per pop
+pops  30000.. 35000:    742.5 us per pop
+pops  35000.. 40000:    942.4 us per pop
+pops  40000.. 45000:    987.3 us per pop
+pops  45000.. 50000:   1084.6 us per pop
+50000 pops in 28.49 s
+varaq: one transaction committed as 2 chunks of up to 50000 changes
+== base VARAQ_CHUNK=50000, 50,000 alternating pops on 1M keys
+varaq: one transaction committed as 21 chunks of up to 50000 changes
+pops      0..  5000:    274.3 us per pop
+pops   5000.. 10000:    861.3 us per pop
+pops  10000.. 15000:   1796.5 us per pop
+pops  15000.. 20000:   2831.4 us per pop
+pops  20000.. 25000:   3958.1 us per pop
+pops  25000.. 30000:   4794.8 us per pop
+pops  30000.. 35000:   5787.6 us per pop
+pops  35000.. 40000:   7460.6 us per pop
+pops  40000.. 45000:   8787.6 us per pop
+pops  45000.. 50000:   9793.5 us per pop
+50000 pops in 231.73 s
+varaq: one transaction committed as 2 chunks of up to 50000 changes
+== desc VARAQ_CHUNK=50000, 50,000 alternating pops on 1M keys
+varaq: one transaction committed as 21 chunks of up to 50000 changes
+pops      0..  5000:     49.0 us per pop
+pops   5000.. 10000:    178.3 us per pop
+pops  10000.. 15000:    310.8 us per pop
+pops  15000.. 20000:    420.7 us per pop
+pops  20000.. 25000:    551.2 us per pop
+pops  25000.. 30000:    694.7 us per pop
+pops  30000.. 35000:    797.1 us per pop
+pops  35000.. 40000:    921.6 us per pop
+pops  40000.. 45000:   1050.6 us per pop
+pops  45000.. 50000:   1021.5 us per pop
+50000 pops in 29.98 s
+varaq: one transaction committed as 2 chunks of up to 50000 changes

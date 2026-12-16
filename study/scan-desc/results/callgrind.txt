@@ -1,0 +1,20 @@
+# Callgrind totals (Ir) of measured_pops in study/vs-redb/harness/examples/pop_cost.rs, 100,000 keys.
+# base = claude/read-path-fixes (pop_last by forward seeks), desc = this branch before the prefix/flags hoist,
+# desc2 = this branch as committed. valgrind --tool=callgrind --collect-atstart=no --toggle-collect='*measured_pops*'
+base first.500 summary: 55794303
+base first.1000 summary: 204584297
+base last.500 summary: 610774311
+base last.1000 summary: 2417013538
+desc first 500 summary: 55793846
+desc first 1000 summary: 204586024
+desc last 500 summary: 78203034
+desc last 1000 summary: 295778452
+desc alternate 1000 summary: 134425689
+desc alternate 5000 summary: 2989374302
+base alternate 1000 summary: 738966543
+base alternate 5000 summary: 19047232191
+desc2 first 500 summary: 55793846
+desc2 last 500 summary: 76237634
+desc2 last 1000 summary: 287917790
+desc2 alternate 1000 summary: 132460289
+desc2 alternate 5000 summary: 2940291409

@@ -1,0 +1,34 @@
+# study/vs-redb/harness/examples/pop_probe.rs, VARAQ_CHUNK=5000: 1M keys, 5,000 alternating pops in one chunk.
+# base = claude/read-path-fixes (pop_last by forward seeks), desc = claude/scan-desc. One process at a time.
+== base run 1 VARAQ_CHUNK=5000
+varaq: one transaction committed as 201 chunks of up to 5000 changes
+pops    0..1000:     93.3 us per pop
+pops 1000..2000:    227.7 us per pop
+pops 2000..3000:    274.6 us per pop
+pops 3000..4000:    431.3 us per pop
+pops 4000..5000:    549.2 us per pop
+varaq: one transaction committed as 2 chunks of up to 5000 changes
+== desc run 1 VARAQ_CHUNK=5000
+varaq: one transaction committed as 201 chunks of up to 5000 changes
+pops    0..1000:     10.6 us per pop
+pops 1000..2000:     28.4 us per pop
+pops 2000..3000:     56.1 us per pop
+pops 3000..4000:     60.1 us per pop
+pops 4000..5000:     98.5 us per pop
+varaq: one transaction committed as 2 chunks of up to 5000 changes
+== base run 2 VARAQ_CHUNK=5000
+varaq: one transaction committed as 201 chunks of up to 5000 changes
+pops    0..1000:     62.3 us per pop
+pops 1000..2000:    171.9 us per pop
+pops 2000..3000:    281.1 us per pop
+pops 3000..4000:    430.0 us per pop
+pops 4000..5000:    551.0 us per pop
+varaq: one transaction committed as 2 chunks of up to 5000 changes
+== desc run 2 VARAQ_CHUNK=5000
+varaq: one transaction committed as 201 chunks of up to 5000 changes
+pops    0..1000:     11.0 us per pop
+pops 1000..2000:     26.8 us per pop
+pops 2000..3000:     44.0 us per pop
+pops 3000..4000:     65.5 us per pop
+pops 4000..5000:    107.0 us per pop
+varaq: one transaction committed as 2 chunks of up to 5000 changes

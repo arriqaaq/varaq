@@ -1,0 +1,6 @@
+$ emptysep 1880 200
+forward from the empty key: [None]
+descending from the end:    [Some(98), Some(97), None]
+get None: Some(200)
+get Some(97): Some(1)
+get Some(98): Some(1)

@@ -82,7 +82,7 @@ built by rustc 1.97.0 with redb's bench profile (release plus `debug = true`).
   - `range_from` is a pull iterator over the push-style `scan_limit`. It copies 16 entries first, then refills from the last key returned, doubling the batch up to 1,024. The 10-entry scans therefore copy 16.
   - `len` counts the keys with `scan_keys`, because varaq stores no count. redb returns its stored length.
   - `pop_first` reads the first entry and removes it.
-  - `pop_last` finds the last key with forward seeks (`last_key`), because varaq has no reverse scan.
+  - `pop_last` found the last key with forward seeks (`last_key`), because varaq had no reverse scan. The results here were measured that way. On branch `claude/scan-desc`, `pop_last` reads the last entry with a descending scan instead (see `study/scan-desc/README.md`).
   - `insert_sorted` makes ordinary inserts. redb's adapter uses its appending cursor, which splices packed leaves into the tree (redb-bench `lib.rs:1205-1217`). varaq has no such path.
   - `compact` is not supported, and the harness reports N/A.
   - `harness/tests/adapter.rs` checks the adapter against a `BTreeMap`: ranges, `len`, pops from both ends, retain and extract_if, with and without small chunks.

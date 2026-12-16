@@ -1,0 +1,80 @@
+$ difftest 1 100000 256
+single: seed=1 ops=100000 pool=256 keys=32207 checks=1312472 OK
+concurrent: seed=1 ops/thread=100000 pool=256 keys/thread=[32380, 32536, 32331, 32490] OK
+large: seed=1 ops=25000 pool=1024 keys=8641 OK
+$ difftest 2 100000 256
+single: seed=2 ops=100000 pool=256 keys=32670 checks=1350108 OK
+concurrent: seed=2 ops/thread=100000 pool=256 keys/thread=[32262, 32655, 32251, 32408] OK
+large: seed=2 ops=25000 pool=1024 keys=8958 OK
+$ difftest 3 100000 256
+single: seed=3 ops=100000 pool=256 keys=32440 checks=1318172 OK
+concurrent: seed=3 ops/thread=100000 pool=256 keys/thread=[32268, 32345, 32244, 32241] OK
+large: seed=3 ops=25000 pool=1024 keys=8559 OK
+$ difftest 4 100000 256
+single: seed=4 ops=100000 pool=256 keys=32168 checks=1328454 OK
+concurrent: seed=4 ops/thread=100000 pool=256 keys/thread=[32523, 32104, 32705, 32267] OK
+large: seed=4 ops=25000 pool=1024 keys=8633 OK
+$ difftest 5 100000 256
+single: seed=5 ops=100000 pool=256 keys=32159 checks=1325811 OK
+concurrent: seed=5 ops/thread=100000 pool=256 keys/thread=[32467, 32175, 32272, 32168] OK
+large: seed=5 ops=25000 pool=1024 keys=8799 OK
+$ difftest 6 100000 256
+single: seed=6 ops=100000 pool=256 keys=32313 checks=1352127 OK
+concurrent: seed=6 ops/thread=100000 pool=256 keys/thread=[32264, 32564, 32427, 32358] OK
+large: seed=6 ops=25000 pool=1024 keys=8736 OK
+$ difftest 7 100000 256
+single: seed=7 ops=100000 pool=256 keys=32380 checks=1318743 OK
+concurrent: seed=7 ops/thread=100000 pool=256 keys/thread=[32245, 32357, 32576, 32444] OK
+large: seed=7 ops=25000 pool=1024 keys=8916 OK
+$ difftest 8 100000 256
+single: seed=8 ops=100000 pool=256 keys=32492 checks=1358352 OK
+concurrent: seed=8 ops/thread=100000 pool=256 keys/thread=[32316, 32374, 32334, 32342] OK
+large: seed=8 ops=25000 pool=1024 keys=8797 OK
+$ difftest 9 100000 256
+single: seed=9 ops=100000 pool=256 keys=32581 checks=1332263 OK
+concurrent: seed=9 ops/thread=100000 pool=256 keys/thread=[32701, 32267, 32571, 32390] OK
+large: seed=9 ops=25000 pool=1024 keys=8694 OK
+$ difftest 10 100000 256
+single: seed=10 ops=100000 pool=256 keys=32158 checks=1342510 OK
+concurrent: seed=10 ops/thread=100000 pool=256 keys/thread=[32295, 32296, 32603, 32443] OK
+large: seed=10 ops=25000 pool=1024 keys=8871 OK
+$ difftest 11 100000 256
+single: seed=11 ops=100000 pool=256 keys=32233 checks=1352137 OK
+concurrent: seed=11 ops/thread=100000 pool=256 keys/thread=[32547, 32172, 32528, 32537] OK
+large: seed=11 ops=25000 pool=1024 keys=8733 OK
+$ difftest 12 100000 256
+single: seed=12 ops=100000 pool=256 keys=32722 checks=1326061 OK
+concurrent: seed=12 ops/thread=100000 pool=256 keys/thread=[32661, 32263, 32303, 32277] OK
+large: seed=12 ops=25000 pool=1024 keys=8737 OK
+$ difftest 13 100000 256
+single: seed=13 ops=100000 pool=256 keys=32372 checks=1340693 OK
+concurrent: seed=13 ops/thread=100000 pool=256 keys/thread=[32462, 32341, 32529, 32338] OK
+large: seed=13 ops=25000 pool=1024 keys=8726 OK
+$ difftest 14 100000 256
+single: seed=14 ops=100000 pool=256 keys=32249 checks=1329898 OK
+concurrent: seed=14 ops/thread=100000 pool=256 keys/thread=[32297, 32519, 32304, 32150] OK
+large: seed=14 ops=25000 pool=1024 keys=8830 OK
+$ difftest 15 100000 256
+single: seed=15 ops=100000 pool=256 keys=32450 checks=1348268 OK
+concurrent: seed=15 ops/thread=100000 pool=256 keys/thread=[32694, 32602, 32246, 32053] OK
+large: seed=15 ops=25000 pool=1024 keys=8566 OK
+$ difftest 16 100000 256
+single: seed=16 ops=100000 pool=256 keys=32291 checks=1313028 OK
+concurrent: seed=16 ops/thread=100000 pool=256 keys/thread=[32539, 32434, 32260, 32232] OK
+large: seed=16 ops=25000 pool=1024 keys=8846 OK
+$ difftest 17 100000 256
+single: seed=17 ops=100000 pool=256 keys=32372 checks=1325419 OK
+concurrent: seed=17 ops/thread=100000 pool=256 keys/thread=[32638, 32305, 32448, 32340] OK
+large: seed=17 ops=25000 pool=1024 keys=9019 OK
+$ difftest 18 100000 256
+single: seed=18 ops=100000 pool=256 keys=32400 checks=1318928 OK
+concurrent: seed=18 ops/thread=100000 pool=256 keys/thread=[32555, 32507, 32527, 32383] OK
+large: seed=18 ops=25000 pool=1024 keys=8552 OK
+$ difftest 19 100000 256
+single: seed=19 ops=100000 pool=256 keys=32354 checks=1329082 OK
+concurrent: seed=19 ops/thread=100000 pool=256 keys/thread=[32311, 32476, 32421, 32111] OK
+large: seed=19 ops=25000 pool=1024 keys=8645 OK
+$ difftest 20 100000 256
+single: seed=20 ops=100000 pool=256 keys=32497 checks=1317409 OK
+concurrent: seed=20 ops/thread=100000 pool=256 keys/thread=[32351, 32424, 32357, 32338] OK
+large: seed=20 ops=25000 pool=1024 keys=8664 OK

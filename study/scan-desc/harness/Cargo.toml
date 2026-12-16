@@ -1,0 +1,15 @@
+[package]
+name = "scan-desc-tests"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# `stats` makes the scan counters count, so the test can show which paths it took.
+varaq = { path = "../../../crates/varaq", features = ["stats"] }
+
+[profile.release]
+debug = true
+
+# Not a member of the repository workspace.
+[workspace]

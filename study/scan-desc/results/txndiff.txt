@@ -1,0 +1,30 @@
+$ txndiff 1 50
+modelled: seed=1 rounds=50 keys=4737 checks=2969 rows resolved by lookup=148517 OK
+concurrent: seed=1 rounds=2000 checks=40000 writer commits=[13766, 14011] keys=1812 OK
+$ txndiff 2 50
+modelled: seed=2 rounds=50 keys=4788 checks=2915 rows resolved by lookup=153335 OK
+concurrent: seed=2 rounds=2000 checks=40000 writer commits=[12296, 11941] keys=1820 OK
+$ txndiff 3 50
+modelled: seed=3 rounds=50 keys=4961 checks=3019 rows resolved by lookup=157557 OK
+concurrent: seed=3 rounds=2000 checks=40000 writer commits=[13244, 13409] keys=1787 OK
+$ txndiff 4 50
+modelled: seed=4 rounds=50 keys=4761 checks=2994 rows resolved by lookup=164023 OK
+concurrent: seed=4 rounds=2000 checks=40000 writer commits=[12424, 12105] keys=1798 OK
+$ txndiff 5 50
+modelled: seed=5 rounds=50 keys=4659 checks=2992 rows resolved by lookup=156100 OK
+concurrent: seed=5 rounds=2000 checks=40000 writer commits=[13654, 13566] keys=1834 OK
+$ txndiff 6 50
+modelled: seed=6 rounds=50 keys=4659 checks=3026 rows resolved by lookup=150262 OK
+concurrent: seed=6 rounds=2000 checks=40000 writer commits=[12948, 13021] keys=1823 OK
+$ txndiff 7 50
+modelled: seed=7 rounds=50 keys=4711 checks=3141 rows resolved by lookup=170231 OK
+concurrent: seed=7 rounds=2000 checks=40000 writer commits=[12911, 12915] keys=1800 OK
+$ txndiff 8 50
+modelled: seed=8 rounds=50 keys=4868 checks=2976 rows resolved by lookup=169232 OK
+concurrent: seed=8 rounds=2000 checks=40000 writer commits=[12806, 12699] keys=1823 OK
+$ txndiff 9 50
+modelled: seed=9 rounds=50 keys=4795 checks=3054 rows resolved by lookup=145826 OK
+concurrent: seed=9 rounds=2000 checks=40000 writer commits=[13142, 12940] keys=1809 OK
+$ txndiff 10 50
+modelled: seed=10 rounds=50 keys=4849 checks=2977 rows resolved by lookup=163870 OK
+concurrent: seed=10 rounds=2000 checks=40000 writer commits=[13461, 13401] keys=1818 OK
