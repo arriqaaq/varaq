@@ -232,7 +232,8 @@ pub fn covers_by(
 ) -> bool {
     (lower_empty || lower_below_key) && (upper_empty || key_at_or_below_upper)
 }
-#[inline]
+#[inline(always)]
+#[allow(clippy::inline_always)]
 pub fn lower_bound_by<E, F: Fn(usize) -> Result<core::cmp::Ordering, E>>(
     n: usize,
     cmp: F,

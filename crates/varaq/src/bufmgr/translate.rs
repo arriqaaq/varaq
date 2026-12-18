@@ -3,6 +3,16 @@ use crate::latch::HybridLatch;
 use crate::{Optimistic, PageId, Unwind};
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering, fence};
 pub type BucketLatch = HybridLatch<[u8; 0], 0>;
+pub trait Names {
+    fn named(&self, frame: u32, page: PageId);
+    fn unnamed(&self, frame: u32, page: PageId);
+}
+impl Names for () {
+    #[inline]
+    fn named(&self, _frame: u32, _page: PageId) {}
+    #[inline]
+    fn unnamed(&self, _frame: u32, _page: PageId) {}
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Recorded {
     Yes,
@@ -78,7 +88,12 @@ pub const fn preferred_frame_of(hash: u64, frames: u32) -> u32 {
 #[inline]
 #[must_use]
 pub const fn preferred_frame(page: PageId, frames: u32) -> u32 {
-    preferred_frame_of(mix(page.get()), frames)
+    preferred_frame_of(spread(page.get()), frames)
+}
+#[inline]
+#[must_use]
+pub const fn spread(page: u64) -> u64 {
+    page.wrapping_mul(0x9e37_79b9_7f4a_7c15)
 }
 impl Translation {
     #[must_use]
@@ -134,8 +149,8 @@ impl Translation {
         guard.recheck()?;
         Ok(found)
     }
-    pub fn insert(&self, page: PageId, frame: u32) -> Optimistic<()> {
-        self.insert_if(page, frame, || true, |_| false).map(|_| ())
+    pub fn insert(&self, page: PageId, frame: u32, names: &impl Names) -> Optimistic<()> {
+        self.insert_if(page, frame, || true, |_| false, names).map(|_| ())
     }
     pub fn insert_if(
         &self,
@@ -143,6 +158,7 @@ impl Translation {
         frame: u32,
         still: impl Fn() -> bool,
         holds: impl Fn(u32) -> bool,
+        names: &impl Names,
     ) -> Optimistic<Recorded> {
         if frame as usize >= self.links.len() {
             return Err(Unwind);
@@ -160,7 +176,11 @@ impl Translation {
                 drop(guard);
                 return Ok(Recorded::Elsewhere(named));
             }
+            if named != frame {
+                names.unnamed(named, page);
+            }
             bucket.frame.store(frame, Ordering::Release);
+            names.named(frame, page);
             drop(guard);
             return Ok(Recorded::Yes);
         }
@@ -171,6 +191,7 @@ impl Translation {
             let next = link.next.load(Ordering::Relaxed);
             if link.page.load(Ordering::Relaxed) == target {
                 if at == frame {
+                    names.named(frame, page);
                     drop(guard);
                     return Ok(Recorded::Yes);
                 }
@@ -178,6 +199,7 @@ impl Translation {
                     drop(guard);
                     return Ok(Recorded::Elsewhere(at));
                 }
+                names.unnamed(at, page);
                 let moved = self.links.get(frame as usize).ok_or(Unwind)?;
                 moved.page.store(target, Ordering::Relaxed);
                 moved.next.store(next, Ordering::Relaxed);
@@ -189,6 +211,7 @@ impl Translation {
                     }
                 }
                 link.page.store(VACANT, Ordering::Relaxed);
+                names.named(frame, page);
                 drop(guard);
                 return Ok(Recorded::Yes);
             }
@@ -204,27 +227,35 @@ impl Translation {
             link.next.store(bucket.next.load(Ordering::Relaxed), Ordering::Relaxed);
             bucket.next.store(frame, Ordering::Release);
         }
+        names.named(frame, page);
         drop(guard);
         Ok(Recorded::Yes)
     }
     pub(crate) fn bucket_latch(&self, hash: u64) -> &BucketLatch {
         &self.bucket_of_hash(hash).latch
     }
-    pub fn remove(&self, page: PageId) -> Optimistic<bool> {
-        self.remove_where(page, None)
+    pub fn remove(&self, page: PageId, names: &impl Names) -> Optimistic<bool> {
+        self.remove_where(page, None, names)
     }
-    pub fn remove_named(&self, page: PageId, frame: u32) -> Optimistic<bool> {
-        self.remove_where(page, Some(frame))
+    pub fn remove_named(&self, page: PageId, frame: u32, names: &impl Names) -> Optimistic<bool> {
+        self.remove_where(page, Some(frame), names)
     }
-    fn remove_where(&self, page: PageId, only: Option<u32>) -> Optimistic<bool> {
+    fn remove_where(
+        &self,
+        page: PageId,
+        only: Option<u32>,
+        names: &impl Names,
+    ) -> Optimistic<bool> {
         let bucket = self.bucket_of(page);
         let guard = hold(bucket);
         let target = page.get();
         if bucket.page.load(Ordering::Relaxed) == target {
-            if only.is_some_and(|f| bucket.frame.load(Ordering::Relaxed) != f) {
+            let named = bucket.frame.load(Ordering::Relaxed);
+            if only.is_some_and(|f| named != f) {
                 drop(guard);
                 return Ok(false);
             }
+            names.unnamed(named, page);
             let head = bucket.next.load(Ordering::Relaxed);
             if head == NO_FRAME {
                 bucket.page.store(VACANT, Ordering::Release);
@@ -248,6 +279,7 @@ impl Translation {
                     drop(guard);
                     return Ok(false);
                 }
+                names.unnamed(at, page);
                 match prev {
                     None => bucket.next.store(next, Ordering::Release),
                     Some(p) => {
