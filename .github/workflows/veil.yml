@@ -94,8 +94,9 @@ jobs:
           path: verify/deep-results
           if-no-files-found: ignore
 
-  # On a failed nightly run, open an issue labelled `veil` with the
-  # counterexample traces, or comment on the one already open.
+  # On a failed nightly run, open an issue with the counterexample traces, or
+  # comment on the one already open: labelled `veil` when a model step failed,
+  # `veil-setup` when the run stopped before any model was checked.
   report:
     needs: [model-check, deep]
     if: >-
@@ -103,6 +104,7 @@ jobs:
       (needs.model-check.result == 'failure' || needs.deep.result == 'failure')
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
       issues: write
     defaults:
@@ -119,5 +121,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: .github/scripts/veil-issue.sh artifacts
