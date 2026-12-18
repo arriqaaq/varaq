@@ -68,13 +68,13 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
     pub fn prefix_len(&self) -> Optimistic<usize> {
         Ok(self.u16_at(offsets::PREFIX_LEN)? as usize)
     }
-    fn fence(&self, at: usize) -> Optimistic<(usize, usize)> {
+    fn fence(&self, at: usize) -> Optimistic<Option<(usize, usize)>> {
         let offset = self.u16_at(at)? as usize;
         let len = self.u16_at(at + 2)? as usize;
-        if offset < HEADER_BYTES || offset + len > W * 8 {
-            return Err(Unwind);
-        }
-        Ok((offset, len))
+        crate::node::fence_extent(offset, len, W * 8).ok_or(Unwind)
+    }
+    fn prefix_fence(&self) -> Optimistic<(usize, usize)> {
+        Ok(self.fence(offsets::LOWER_FENCE)?.unwrap_or_default())
     }
     fn cmp_bytes(&self, at: usize, len: usize, needle: &[u8]) -> Optimistic<Ordering> {
         let mut read = 0;
@@ -116,39 +116,44 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
         };
         let fences = self.guard.word(offsets::LOWER_FENCE / 8)?;
         let field = |shift: u32| ((fences >> shift) & 0xFFFF) as usize;
-        let (lo_at, lo_len, hi_at, hi_len) = (field(0), field(16), field(32), field(48));
-        if lo_at < HEADER_BYTES
-            || lo_at + lo_len > W * 8
-            || hi_at < HEADER_BYTES
-            || hi_at + hi_len > W * 8
-        {
-            return Err(Unwind);
-        }
+        let lower = crate::node::fence_extent(field(0), field(16), W * 8).ok_or(Unwind)?;
+        let upper = crate::node::fence_extent(field(32), field(48), W * 8).ok_or(Unwind)?;
         let wide = wide_at(key, 0);
-        let lower_below = lo_len != 0 && self.cmp_key(lo_at, lo_len, key, wide)? == Ordering::Less;
-        let at_or_below = hi_len != 0 && self.cmp_key(hi_at, hi_len, key, wide)? != Ordering::Less;
-        Ok(crate::calc::covers_by(lo_len == 0, lower_below, hi_len == 0, at_or_below))
+        let lower_below = match lower {
+            Some((at, len)) => self.cmp_key(at, len, key, wide)? == Ordering::Less,
+            None => false,
+        };
+        let at_or_below = match upper {
+            Some((at, len)) => self.cmp_key(at, len, key, wide)? != Ordering::Less,
+            None => false,
+        };
+        Ok(crate::calc::covers_by(lower.is_none(), lower_below, upper.is_none(), at_or_below))
     }
     pub fn covers_from_start(&self, key: &[u8]) -> Optimistic<(bool, bool)> {
-        let (lo_at, lo_len) = self.fence(offsets::LOWER_FENCE)?;
+        let lower = self.fence(offsets::LOWER_FENCE)?;
         let mut from_start = false;
-        let lower_below = if lo_len == 0 {
-            false
-        } else if key.len() == lo_len + 1 && key[lo_len] == 0 {
-            match self.cmp_bytes(lo_at, lo_len, &key[..lo_len])? {
-                Ordering::Equal => {
-                    from_start = true;
-                    true
+        let lower_below = if let Some((lo_at, lo_len)) = lower {
+            if key.len() == lo_len + 1 && key[lo_len] == 0 {
+                match self.cmp_bytes(lo_at, lo_len, &key[..lo_len])? {
+                    Ordering::Equal => {
+                        from_start = true;
+                        true
+                    }
+                    Ordering::Less => true,
+                    Ordering::Greater => false,
                 }
-                Ordering::Less => true,
-                Ordering::Greater => false,
+            } else {
+                self.cmp_bytes(lo_at, lo_len, key)? == Ordering::Less
             }
         } else {
-            self.cmp_bytes(lo_at, lo_len, key)? == Ordering::Less
+            false
         };
-        let (hi_at, hi_len) = self.fence(offsets::UPPER_FENCE)?;
-        let at_or_below = hi_len != 0 && self.cmp_bytes(hi_at, hi_len, key)? != Ordering::Less;
-        if crate::calc::covers_by(lo_len == 0, lower_below, hi_len == 0, at_or_below) {
+        let upper = self.fence(offsets::UPPER_FENCE)?;
+        let at_or_below = match upper {
+            Some((hi_at, hi_len)) => self.cmp_bytes(hi_at, hi_len, key)? != Ordering::Less,
+            None => false,
+        };
+        if crate::calc::covers_by(lower.is_none(), lower_below, upper.is_none(), at_or_below) {
             Ok((true, from_start))
         } else {
             Ok((false, false))
@@ -192,7 +197,7 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
             return Err(Unwind);
         }
         if key.len() < p {
-            let (lo_at, _) = self.fence(offsets::LOWER_FENCE)?;
+            let (lo_at, _) = self.prefix_fence()?;
             return Ok(match self.cmp_bytes(lo_at, key.len(), key)? {
                 Ordering::Less => (n, false, n, None),
                 Ordering::Equal | Ordering::Greater => (0, false, n, None),
@@ -280,7 +285,7 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
     pub fn key_of(&self, i: usize) -> Optimistic<Vec<u8>> {
         let (at, key_len, _, _, _) = self.slot(i)?;
         let prefix_len = self.prefix_len()?;
-        let (fence_at, fence_len) = self.fence(offsets::LOWER_FENCE)?;
+        let (fence_at, fence_len) = self.prefix_fence()?;
         if prefix_len > fence_len {
             return Err(Unwind);
         }
@@ -299,7 +304,7 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
     }
     pub fn prefix_bytes(&self) -> Optimistic<Vec<u8>> {
         let prefix_len = self.prefix_len()?;
-        let (fence_at, fence_len) = self.fence(offsets::LOWER_FENCE)?;
+        let (fence_at, fence_len) = self.prefix_fence()?;
         if prefix_len > fence_len {
             return Err(Unwind);
         }
@@ -335,17 +340,17 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
         };
         Ok((key_end, payload_end, flags))
     }
-    pub fn upper_fence_bytes(&self) -> Optimistic<Vec<u8>> {
-        let (at, len) = self.fence(offsets::UPPER_FENCE)?;
+    pub fn upper_fence_bytes(&self) -> Optimistic<Option<Vec<u8>>> {
+        let Some((at, len)) = self.fence(offsets::UPPER_FENCE)? else { return Ok(None) };
         let mut out = vec![0_u8; len];
         if len > 0 {
             self.guard.peek(at, &mut out)?;
         }
-        Ok(out)
+        Ok(Some(out))
     }
     pub fn prefix_into(&self, out: &mut crate::linebuf::LineBuf<u8>) -> Optimistic<()> {
         let prefix_len = self.prefix_len()?;
-        let (fence_at, fence_len) = self.fence(offsets::LOWER_FENCE)?;
+        let (fence_at, fence_len) = self.prefix_fence()?;
         if prefix_len > fence_len {
             return Err(Unwind);
         }
@@ -356,14 +361,15 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
         }
         Ok(())
     }
-    pub fn upper_fence_into(&self, out: &mut crate::linebuf::LineBuf<u8>) -> Optimistic<()> {
-        let (at, len) = self.fence(offsets::UPPER_FENCE)?;
+    pub fn upper_fence_into(&self, out: &mut crate::linebuf::LineBuf<u8>) -> Optimistic<bool> {
+        let fence = self.fence(offsets::UPPER_FENCE)?;
         out.clear();
+        let Some((at, len)) = fence else { return Ok(false) };
         out.resize(len);
         if len > 0 {
             self.guard.peek(at, out.as_mut_slice())?;
         }
-        Ok(())
+        Ok(true)
     }
     pub fn payload_at(&self, i: usize, out: &mut [u8]) -> Optimistic<usize> {
         let (at, key_len, payload_len, _, _) = self.slot(i)?;

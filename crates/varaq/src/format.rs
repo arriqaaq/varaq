@@ -96,6 +96,7 @@ pub fn descriptor() -> String {
         crate::node::blob::LOCAL_MOST
     );
     out.push_str("value_page_header = \"no fences, no prefix, upper 0, right 0\"\n");
+    out.push_str("no_fences = \"both fences unbounded: offset 0, len 0\"\n");
     let _ = writeln!(
         out,
         "blob_page_header = \"no slots, no fences, no prefix, upper the serial (non-zero), right \
@@ -103,6 +104,11 @@ pub fn descriptor() -> String {
          {HEADER_BYTES}, the bytes from offset {HEADER_BYTES}\"",
     );
     out.push_str("fence_fields = \"offset 0 2, len 2 2\"\n");
+    let _ = writeln!(
+        out,
+        "fence_encoding = \"offset 0 and len 0: unbounded, no key; any other fence: a key of len \
+         bytes at offset, the empty key included, offset at least {HEADER_BYTES}\"",
+    );
     for f in fields() {
         let _ = writeln!(out, "field {} offset {} width {}", f.name, f.offset, f.width);
     }

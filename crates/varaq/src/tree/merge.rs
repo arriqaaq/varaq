@@ -195,7 +195,7 @@ impl Tree {
         guard: &mut crate::latch::ExclusiveGuard<'_, Node, { super::NODE_WORDS }>,
         kind: u8,
     ) -> Vec<u8> {
-        guard.set(Node::empty(kind, &[], &[]));
+        guard.set(Node::empty(kind, None, None));
         Self::image_of(guard)
     }
     fn merge_with_right(

@@ -661,7 +661,7 @@ pub fn is_absorbed_image(page: &[u8; crate::PAGE_SIZE]) -> bool {
         return false;
     }
     let node = crate::node::Node::from_page_bytes(page);
-    let mut empty = crate::node::Node::empty(node.kind(), &[], &[]);
+    let mut empty = crate::node::Node::empty(node.kind(), None, None);
     empty.set_gsn(node.gsn());
     let expected = empty.to_page_bytes();
     let stamped = |at: usize| payload::STAMPED.iter().any(|&(from, to)| (from..to).contains(&at));

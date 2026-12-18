@@ -72,8 +72,8 @@ impl Node {
         let mut separator = Vec::with_capacity(prefix.len() + self.key_at(at - 1).len());
         separator.extend_from_slice(prefix);
         separator.extend_from_slice(self.key_at(at - 1));
-        left.reset_empty(self.kind, self.lower_fence(), &separator);
-        right.reset_empty(self.kind, &separator, self.upper_fence());
+        left.reset_empty(self.kind, self.lower_fence(), Some(&separator));
+        right.reset_empty(self.kind, Some(&separator), self.upper_fence());
         let boundary = if self.is_leaf() { at } else { at - 1 };
         for i in 0..boundary {
             if !left.insert_parts(prefix, self.key_at(i), self.payload_at(i), self.flags_at(i)) {
@@ -103,10 +103,10 @@ impl Node {
         separator.extend_from_slice(self.key_at(at - 1));
         let lower = self.lower_fence();
         let upper = self.upper_fence();
-        let left_prefix = super::shared_len(lower, &separator);
-        let right_prefix = super::shared_len(&separator, upper);
+        let left_prefix = super::fences_share(lower, Some(&separator));
+        let right_prefix = super::fences_share(Some(&separator), upper);
         let boundary = if self.is_leaf() { at } else { at - 1 };
-        let mut left_bytes = lower.len() + separator.len();
+        let mut left_bytes = fence_bytes(lower) + separator.len();
         if left_bytes > DATA_BYTES {
             return None;
         }
@@ -118,7 +118,7 @@ impl Node {
                 return None;
             }
         }
-        let mut right_bytes = separator.len() + upper.len();
+        let mut right_bytes = separator.len() + fence_bytes(upper);
         if right_bytes > DATA_BYTES {
             return None;
         }
@@ -139,7 +139,7 @@ impl Node {
 impl Node {
     #[must_use]
     pub fn merge_space_upper_bound(&self, right: &Self) -> usize {
-        let merged = Self::shared_prefix(self.lower_fence(), right.upper_fence());
+        let merged = super::fences_share(self.lower_fence(), right.upper_fence());
         let left_grow = (self.prefix_len as usize).saturating_sub(merged) * self.len();
         let right_grow = (right.prefix_len as usize).saturating_sub(merged) * right.len();
         self.space_used as usize
@@ -148,15 +148,9 @@ impl Node {
             + left_grow
             + right_grow
     }
-    fn shared_prefix(a: &[u8], b: &[u8]) -> usize {
-        if b.is_empty() {
-            return 0;
-        }
-        a.iter().zip(b).take_while(|(x, y)| x == y).count()
-    }
     #[must_use]
     pub fn is_left_of(&self, right: &Self) -> bool {
-        !self.upper_fence().is_empty() && self.upper_fence() == right.lower_fence()
+        self.upper_fence().is_some_and(|upper| right.lower_fence() == Some(upper))
     }
     #[must_use]
     pub fn merge_into(&self, right: &mut Self, separator: Option<&[u8]>) -> bool {
@@ -268,13 +262,13 @@ impl Node {
         for &cut in &candidates[..cand_len] {
             let new_sep = full_key_of(self, right, cut - 1);
             if new_sep.is_empty()
-                || self.lower_fence().len() + new_sep.len() > DATA_BYTES
-                || new_sep.len() + right.upper_fence().len() > DATA_BYTES
+                || fence_bytes(self.lower_fence()) + new_sep.len() > DATA_BYTES
+                || new_sep.len() + fence_bytes(right.upper_fence()) > DATA_BYTES
             {
                 continue;
             }
-            out_left.reset_empty(PageKind::Leaf as u8, self.lower_fence(), &new_sep);
-            out_right.reset_empty(PageKind::Leaf as u8, &new_sep, right.upper_fence());
+            out_left.reset_empty(PageKind::Leaf as u8, self.lower_fence(), Some(&new_sep));
+            out_right.reset_empty(PageKind::Leaf as u8, Some(&new_sep), right.upper_fence());
             let mut ok = true;
             for idx in 0..cut {
                 if !copy_combined_entry(self, right, idx, out_left) {
@@ -377,15 +371,15 @@ impl Node {
         let sep2 = full_key_of(self, right, c2 - 1);
         if sep1.is_empty()
             || sep2.is_empty()
-            || self.lower_fence().len() + sep1.len() > DATA_BYTES
+            || fence_bytes(self.lower_fence()) + sep1.len() > DATA_BYTES
             || sep1.len() + sep2.len() > DATA_BYTES
-            || sep2.len() + right.upper_fence().len() > DATA_BYTES
+            || sep2.len() + fence_bytes(right.upper_fence()) > DATA_BYTES
         {
             return None;
         }
-        out_left.reset_empty(PageKind::Leaf as u8, self.lower_fence(), &sep1);
-        out_mid.reset_empty(PageKind::Leaf as u8, &sep1, &sep2);
-        out_right.reset_empty(PageKind::Leaf as u8, &sep2, right.upper_fence());
+        out_left.reset_empty(PageKind::Leaf as u8, self.lower_fence(), Some(&sep1));
+        out_mid.reset_empty(PageKind::Leaf as u8, Some(&sep1), Some(&sep2));
+        out_right.reset_empty(PageKind::Leaf as u8, Some(&sep2), right.upper_fence());
         for idx in 0..c1 {
             if !copy_combined_entry(self, right, idx, out_left) {
                 return None;
@@ -435,4 +429,7 @@ fn copy_combined_entry(left: &Node, right: &Node, idx: usize, dst: &mut Node) ->
         let r = idx - left.len();
         dst.insert_parts(right.prefix(), right.key_at(r), right.payload_at(r), right.flags_at(r))
     }
+}
+fn fence_bytes(fence: Option<&[u8]>) -> usize {
+    fence.map_or(0, <[u8]>::len)
 }
