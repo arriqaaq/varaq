@@ -1,0 +1,332 @@
+diff --git a/src/data/key.rs b/src/data/key.rs
+index e7e308b..18e18e0 100644
+--- a/src/data/key.rs
++++ b/src/data/key.rs
+@@ -264,18 +264,27 @@ impl Key {
+                 return Err(KeyError::FloatToCmpBigEndianNotSupported.into());
+             }
+             Key::Decimal(v) => {
+-                let sign = u8::from(v.is_sign_positive());
+-                let convert = |v: Decimal| {
+-                    let v = v.unpack();
+-                    let v = i128::from(v.lo) + (i128::from(v.mid) << 32) + (i128::from(v.hi) << 64);
+-
+-                    if sign == 0 { -v } else { v }
+-                };
+-
+-                [VALUE, sign]
++                // The sign, then the magnitude's integer part and its fraction in units of
++                // 10^-28, the finest scale a Decimal has, so that equal values encode alike
++                // whatever their scale. A negative value inverts its magnitude, so that the
++                // larger magnitude sorts first; zero counts as positive, whatever its sign.
++                let negative = v.is_sign_negative() && !v.is_zero();
++                let magnitude = v.abs();
++                let integer = magnitude.trunc();
++                let integer = integer.mantissa() / 10_i128.pow(integer.scale());
++                let fraction = magnitude.fract();
++                let fraction =
++                    fraction.mantissa() * 10_i128.pow(Decimal::MAX_SCALE - fraction.scale());
++                let [integer, fraction] = [integer, fraction].map(|part| {
++                    let part = part.unsigned_abs();
++
++                    if negative { !part } else { part }.to_be_bytes()
++                });
++
++                [VALUE, u8::from(!negative)]
+                     .into_iter()
+-                    .chain(convert(v.trunc()).to_be_bytes())
+-                    .chain(convert(v.fract()).to_be_bytes())
++                    .chain(integer)
++                    .chain(fraction)
+                     .collect::<Vec<_>>()
+             }
+             Key::Str(v) => [VALUE]
+@@ -713,7 +722,29 @@ mod tests {
+         let n4 = dec("3.9").to_cmp_be_bytes();
+         let n5 = dec("300.0").to_cmp_be_bytes();
+         let n6 = dec("3000").to_cmp_be_bytes();
++        let n7 = dec("-0.5").to_cmp_be_bytes();
++        let n8 = dec("0.25").to_cmp_be_bytes();
++        let n9 = dec("0.5").to_cmp_be_bytes();
++        let n10 = dec("0.50").to_cmp_be_bytes();
++        let n11 = dec("1.01").to_cmp_be_bytes();
++        let n12 = dec("1.1").to_cmp_be_bytes();
++        let n13 = dec("-0").to_cmp_be_bytes();
++        let n14 = dec("-0.25").to_cmp_be_bytes();
++        let n15 = dec("-79228162514264337593543950335").to_cmp_be_bytes();
++        let n16 = dec("79228162514264337593543950335").to_cmp_be_bytes();
++        let n17 = dec("0.0000000000000000000000000001").to_cmp_be_bytes();
+         assert_eq!(cmp(&n1, &n2), Ordering::Less);
++        assert_eq!(cmp(&n2, &n7), Ordering::Less);
++        assert_eq!(cmp(&n7, &n14), Ordering::Less);
++        assert_eq!(cmp(&n14, &n3), Ordering::Less);
++        assert_eq!(cmp(&n8, &n9), Ordering::Less);
++        assert_eq!(cmp(&n9, &n10), Ordering::Equal);
++        assert_eq!(cmp(&n11, &n12), Ordering::Less);
++        assert_eq!(cmp(&n13, &n3), Ordering::Equal);
++        assert_eq!(cmp(&n15, &n1), Ordering::Less);
++        assert_eq!(cmp(&n6, &n16), Ordering::Less);
++        assert_eq!(cmp(&n3, &n17), Ordering::Less);
++        assert_eq!(cmp(&n17, &n8), Ordering::Less);
+         assert_eq!(cmp(&n3, &n2), Ordering::Greater);
+         assert_eq!(cmp(&n1, &n6), Ordering::Less);
+         assert_eq!(cmp(&n5, &n5), Ordering::Equal);
+diff --git a/src/executor/evaluate/evaluated/eq.rs b/src/executor/evaluate/evaluated/eq.rs
+index b332d88..c7263cc 100644
+--- a/src/executor/evaluate/evaluated/eq.rs
++++ b/src/executor/evaluate/evaluated/eq.rs
+@@ -4,6 +4,7 @@ use {
+         BigDecimalExt, Tribool, Value,
+         value::{parse_time, parse_timestamp, parse_uuid},
+     },
++    bigdecimal::BigDecimal,
+     chrono::NaiveDate,
+     std::{
+         borrow::Cow,
+@@ -71,6 +72,9 @@ fn value_eq_with_literal(value: &Value, literal: &Evaluated<'_>) -> Tribool {
+         }
+         (Value::F32(l), Evaluated::Number(r)) => Tribool::from(r.to_f32().is_some_and(|r| *l == r)),
+         (Value::F64(l), Evaluated::Number(r)) => Tribool::from(r.to_f64().is_some_and(|r| *l == r)),
++        (Value::Decimal(l), Evaluated::Number(r)) => {
++            Tribool::from(BigDecimal::new(l.mantissa().into(), i64::from(l.scale())) == **r)
++        }
+         (Value::Str(l), Evaluated::Text(r)) => Tribool::from(l == r.as_ref()),
+         (Value::Date(l), Evaluated::Text(r)) => match r.parse::<NaiveDate>() {
+             Ok(r) => Tribool::from(l == &r),
+@@ -113,6 +117,7 @@ mod tests {
+         crate::data::{Value, value::parse_uuid},
+         bigdecimal::BigDecimal,
+         chrono::{NaiveDate, NaiveDateTime, NaiveTime},
++        rust_decimal::Decimal,
+         std::{borrow::Cow, net::IpAddr, str::FromStr},
+     };
+ 
+@@ -191,6 +196,14 @@ mod tests {
+             True,
+             value_eq_with_literal(&Value::F64(7.123), &num!("7.123"))
+         );
++        assert_eq!(
++            True,
++            value_eq_with_literal(&Value::Decimal(Decimal::new(50, 2)), &num!("0.5"))
++        );
++        assert_eq!(
++            False,
++            value_eq_with_literal(&Value::Decimal(Decimal::new(101, 2)), &num!("1.1"))
++        );
+         assert_eq!(
+             True,
+             value_eq_with_literal(&Value::Str("Hello".to_owned()), &text!("Hello"))
+diff --git a/src/executor/fetch.rs b/src/executor/fetch.rs
+index c7eac6b..4c93b66 100644
+--- a/src/executor/fetch.rs
++++ b/src/executor/fetch.rs
+@@ -2,7 +2,7 @@ use {
+     super::{
+         QueryError,
+         context::{RowContext, StatementContext},
+-        evaluate::evaluate,
++        evaluate::{Evaluated, evaluate},
+         filter::check_expr,
+     },
+     crate::{
+@@ -14,7 +14,7 @@ use {
+         store::{GStore, RowIter, ScanColumns},
+     },
+     serde::Serialize,
+-    std::{borrow::Cow, fmt::Debug, rc::Rc},
++    std::{borrow::Cow, cmp::Ordering, fmt::Debug, rc::Rc},
+     thiserror::Error as ThisError,
+ };
+ 
+@@ -90,29 +90,34 @@ fn read<'a, T: GStore>(
+             name,
+             asc,
+             predicate,
+-        } => {
+-            if let Ok(predicate) =
+-                evaluate_index_predicate(storage, stmt_context, predicate.as_ref())
+-                && predicate.as_ref().is_none_or(|(_, value)| {
+-                    indexed_type(stmt_context, table_name, name)
+-                        .is_some_and(|data_type| value.validate_type(data_type).is_ok())
+-                })
+-            {
+-                return storage.scan_indexed_data(table_name, name, *asc, predicate);
++        } => match evaluate_index_predicate(
++            storage,
++            stmt_context,
++            table_name,
++            name,
++            predicate.as_ref(),
++        ) {
++            Ok(IndexBound::Unbounded) => {
++                return storage.scan_indexed_data(table_name, name, *asc, None);
+             }
+-        }
++            Ok(IndexBound::Typed(operator, value)) => {
++                return storage.scan_indexed_data(table_name, name, *asc, Some((operator, value)));
++            }
++            Ok(IndexBound::Untyped(..) | IndexBound::Mismatched { .. }) | Err(_) => {}
++        },
+         TableAccessPlan::FullScan | TableAccessPlan::ProjectedScan { .. } => {}
+     }
+ 
+     storage.scan_data(table_name, ScanColumns::All)
+ }
+ 
+-/// The type of the column `index_name` holds, if it holds a column rather than an expression.
+-fn indexed_type<'a>(
++/// The position and type of the column `index_name` holds, if it holds a column rather than an
++/// expression.
++fn indexed_column<'a>(
+     stmt_context: StatementContext<'a>,
+     table_name: &str,
+     index_name: &str,
+-) -> Option<&'a DataType> {
++) -> Option<(usize, &'a DataType)> {
+     let schema = stmt_context.schema_map.get(table_name)?;
+     let index = schema
+         .indexes
+@@ -126,8 +131,9 @@ fn indexed_type<'a>(
+         .column_defs
+         .as_ref()?
+         .iter()
+-        .find(|column_def| &column_def.name == column)
+-        .map(|column_def| &column_def.data_type)
++        .enumerate()
++        .find(|(_, column_def)| &column_def.name == column)
++        .map(|(position, column_def)| (position, &column_def.data_type))
+ }
+ 
+ /// The key `expr` names in `table_name`, converted to the type of its primary key.
+@@ -156,18 +162,98 @@ pub(super) fn evaluate_primary_key<'a, 'b: 'a, T: GStore>(
+     Key::try_from(value)
+ }
+ 
+-/// The bound an index scan compares its values with, if it has one.
++/// The bound an index scan compares its values with.
++pub(super) enum IndexBound<'a> {
++    /// No bound: the scan reads the whole index.
++    Unbounded,
++    /// A bound of the type of the column the index holds, or `NULL`, which a storage can seek to.
++    Typed(&'a IndexOperator, Value),
++    /// A bound on an index that holds an expression rather than a column, so of no known type.
++    Untyped(&'a IndexOperator, Value),
++    /// A bound that does not convert to the type of the column the index holds, such as `5.5`
++    /// on an `INT32` column. A storage orders index entries of different types apart, so it
++    /// cannot seek to such a bound: the scan reads the whole index, and [`IndexBound::admits`]
++    /// compares the value at `column` of each row with it.
++    ///
++    /// No row whose column is `NULL` meets such a bound, as in a WHERE clause. A typed bound
++    /// differs there: storages order `NULL` after every value, so a range from a value up
++    /// returns those rows too, as GlueSQL's suite expects (`index/null.sql`).
++    Mismatched {
++        operator: &'a IndexOperator,
++        bound: Evaluated<'a>,
++        column: usize,
++    },
++}
++
++impl IndexBound<'_> {
++    /// The bound to pass a storage's index scan.
++    pub(super) fn seek(&self) -> Option<(&IndexOperator, Value)> {
++        match self {
++            Self::Typed(operator, value) | Self::Untyped(operator, value) => {
++                Some((*operator, value.clone()))
++            }
++            Self::Unbounded | Self::Mismatched { .. } => None,
++        }
++    }
++
++    /// Whether a row the storage's index scan returned meets the bound. The storage applies every
++    /// bound but a [`IndexBound::Mismatched`] one, which is compared here as the WHERE clause it
++    /// came from compares it.
++    pub(super) fn admits(&self, row: &[Value]) -> bool {
++        let Self::Mismatched {
++            operator,
++            bound,
++            column,
++        } = self
++        else {
++            return true;
++        };
++        let Some(value) = row.get(*column).filter(|value| !value.is_null()) else {
++            return false;
++        };
++        let value = Evaluated::Value(Cow::Borrowed(value));
++
++        match operator {
++            IndexOperator::Eq => value.evaluate_eq(bound).is_true(),
++            IndexOperator::Gt => value.evaluate_cmp(bound) == Some(Ordering::Greater),
++            IndexOperator::GtEq => matches!(
++                value.evaluate_cmp(bound),
++                Some(Ordering::Greater | Ordering::Equal)
++            ),
++            IndexOperator::Lt => value.evaluate_cmp(bound) == Some(Ordering::Less),
++            IndexOperator::LtEq => matches!(
++                value.evaluate_cmp(bound),
++                Some(Ordering::Less | Ordering::Equal)
++            ),
++        }
++    }
++}
++
++/// The bound an index scan compares its values with, converted to the type of the column the
++/// index holds, as a primary key is to the type of its column.
+ pub(super) fn evaluate_index_predicate<'a, T: GStore>(
+     storage: &'a T,
+     stmt_context: StatementContext<'a>,
++    table_name: &str,
++    index_name: &str,
+     predicate: Option<&'a IndexPredicatePlan>,
+-) -> Result<Option<(&'a IndexOperator, Value)>> {
+-    let Some(predicate) = predicate else {
+-        return Ok(None);
++) -> Result<IndexBound<'a>> {
++    let Some(IndexPredicatePlan { operator, expr }) = predicate else {
++        return Ok(IndexBound::Unbounded);
++    };
++    let evaluated = evaluate(storage, stmt_context, None, None, expr)?;
++    let Some((column, data_type)) = indexed_column(stmt_context, table_name, index_name) else {
++        return Ok(IndexBound::Untyped(operator, evaluated.try_into()?));
+     };
+-    let evaluated = evaluate(storage, stmt_context, None, None, &predicate.expr)?;
+ 
+-    Ok(Some((&predicate.operator, evaluated.try_into()?)))
++    match evaluated.clone().try_into_value(data_type, true) {
++        Ok(value) => Ok(IndexBound::Typed(operator, value)),
++        Err(_) => Ok(IndexBound::Mismatched {
++            operator,
++            bound: evaluated,
++            column,
++        }),
++    }
+ }
+ 
+ pub fn fetch_columns(stmt_context: StatementContext<'_>, table_name: &str) -> Result<Vec<String>> {
+diff --git a/src/executor/query/source/table.rs b/src/executor/query/source/table.rs
+index 6040b2a..90be282 100644
+--- a/src/executor/query/source/table.rs
++++ b/src/executor/query/source/table.rs
+@@ -90,9 +90,20 @@ pub(super) fn execute<'a, T: GStore>(
+             asc,
+             predicate,
+         } => prepare_source(source, move |_| {
+-            let predicate = evaluate_index_predicate(storage, stmt_context, predicate.as_ref())?;
++            let bound = evaluate_index_predicate(
++                storage,
++                stmt_context,
++                &table.name,
++                name,
++                predicate.as_ref(),
++            )?;
++            let rows = storage.scan_indexed_data(&table.name, name, *asc, bound.seek())?;
++            let rows = rows.filter(move |row| {
++                row.as_ref()
++                    .map_or(true, |(_, values)| bound.admits(values))
++            });
+ 
+-            storage.scan_indexed_data(&table.name, name, *asc, predicate)
++            Ok(Box::new(rows))
+         }),
+     };
+ 

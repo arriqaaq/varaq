@@ -2,7 +2,7 @@ use {
     super::{
         QueryError,
         context::{RowContext, StatementContext},
-        evaluate::evaluate,
+        evaluate::{Evaluated, evaluate},
         filter::check_expr,
     },
     crate::{
@@ -14,7 +14,7 @@ use {
         store::{GStore, RowIter, ScanColumns},
     },
     serde::Serialize,
-    std::{borrow::Cow, fmt::Debug, rc::Rc},
+    std::{borrow::Cow, cmp::Ordering, fmt::Debug, rc::Rc},
     thiserror::Error as ThisError,
 };
 
@@ -90,29 +90,34 @@ fn read<'a, T: GStore>(
             name,
             asc,
             predicate,
-        } => {
-            if let Ok(predicate) =
-                evaluate_index_predicate(storage, stmt_context, predicate.as_ref())
-                && predicate.as_ref().is_none_or(|(_, value)| {
-                    indexed_type(stmt_context, table_name, name)
-                        .is_some_and(|data_type| value.validate_type(data_type).is_ok())
-                })
-            {
-                return storage.scan_indexed_data(table_name, name, *asc, predicate);
+        } => match evaluate_index_predicate(
+            storage,
+            stmt_context,
+            table_name,
+            name,
+            predicate.as_ref(),
+        ) {
+            Ok(IndexBound::Unbounded) => {
+                return storage.scan_indexed_data(table_name, name, *asc, None);
             }
-        }
+            Ok(IndexBound::Typed(operator, value)) => {
+                return storage.scan_indexed_data(table_name, name, *asc, Some((operator, value)));
+            }
+            Ok(IndexBound::Untyped(..) | IndexBound::Mismatched { .. }) | Err(_) => {}
+        },
         TableAccessPlan::FullScan | TableAccessPlan::ProjectedScan { .. } => {}
     }
 
     storage.scan_data(table_name, ScanColumns::All)
 }
 
-/// The type of the column `index_name` holds, if it holds a column rather than an expression.
-fn indexed_type<'a>(
+/// The position and type of the column `index_name` holds, if it holds a column rather than an
+/// expression.
+fn indexed_column<'a>(
     stmt_context: StatementContext<'a>,
     table_name: &str,
     index_name: &str,
-) -> Option<&'a DataType> {
+) -> Option<(usize, &'a DataType)> {
     let schema = stmt_context.schema_map.get(table_name)?;
     let index = schema
         .indexes
@@ -126,8 +131,9 @@ fn indexed_type<'a>(
         .column_defs
         .as_ref()?
         .iter()
-        .find(|column_def| &column_def.name == column)
-        .map(|column_def| &column_def.data_type)
+        .enumerate()
+        .find(|(_, column_def)| &column_def.name == column)
+        .map(|(position, column_def)| (position, &column_def.data_type))
 }
 
 /// The key `expr` names in `table_name`, converted to the type of its primary key.
@@ -156,18 +162,98 @@ pub(super) fn evaluate_primary_key<'a, 'b: 'a, T: GStore>(
     Key::try_from(value)
 }
 
-/// The bound an index scan compares its values with, if it has one.
+/// The bound an index scan compares its values with.
+pub(super) enum IndexBound<'a> {
+    /// No bound: the scan reads the whole index.
+    Unbounded,
+    /// A bound of the type of the column the index holds, or `NULL`, which a storage can seek to.
+    Typed(&'a IndexOperator, Value),
+    /// A bound on an index that holds an expression rather than a column, so of no known type.
+    Untyped(&'a IndexOperator, Value),
+    /// A bound that does not convert to the type of the column the index holds, such as `5.5`
+    /// on an `INT32` column. A storage orders index entries of different types apart, so it
+    /// cannot seek to such a bound: the scan reads the whole index, and [`IndexBound::admits`]
+    /// compares the value at `column` of each row with it.
+    ///
+    /// No row whose column is `NULL` meets such a bound, as in a WHERE clause. A typed bound
+    /// differs there: storages order `NULL` after every value, so a range from a value up
+    /// returns those rows too, as GlueSQL's suite expects (`index/null.sql`).
+    Mismatched {
+        operator: &'a IndexOperator,
+        bound: Evaluated<'a>,
+        column: usize,
+    },
+}
+
+impl IndexBound<'_> {
+    /// The bound to pass a storage's index scan.
+    pub(super) fn seek(&self) -> Option<(&IndexOperator, Value)> {
+        match self {
+            Self::Typed(operator, value) | Self::Untyped(operator, value) => {
+                Some((*operator, value.clone()))
+            }
+            Self::Unbounded | Self::Mismatched { .. } => None,
+        }
+    }
+
+    /// Whether a row the storage's index scan returned meets the bound. The storage applies every
+    /// bound but a [`IndexBound::Mismatched`] one, which is compared here as the WHERE clause it
+    /// came from compares it.
+    pub(super) fn admits(&self, row: &[Value]) -> bool {
+        let Self::Mismatched {
+            operator,
+            bound,
+            column,
+        } = self
+        else {
+            return true;
+        };
+        let Some(value) = row.get(*column).filter(|value| !value.is_null()) else {
+            return false;
+        };
+        let value = Evaluated::Value(Cow::Borrowed(value));
+
+        match operator {
+            IndexOperator::Eq => value.evaluate_eq(bound).is_true(),
+            IndexOperator::Gt => value.evaluate_cmp(bound) == Some(Ordering::Greater),
+            IndexOperator::GtEq => matches!(
+                value.evaluate_cmp(bound),
+                Some(Ordering::Greater | Ordering::Equal)
+            ),
+            IndexOperator::Lt => value.evaluate_cmp(bound) == Some(Ordering::Less),
+            IndexOperator::LtEq => matches!(
+                value.evaluate_cmp(bound),
+                Some(Ordering::Less | Ordering::Equal)
+            ),
+        }
+    }
+}
+
+/// The bound an index scan compares its values with, converted to the type of the column the
+/// index holds, as a primary key is to the type of its column.
 pub(super) fn evaluate_index_predicate<'a, T: GStore>(
     storage: &'a T,
     stmt_context: StatementContext<'a>,
+    table_name: &str,
+    index_name: &str,
     predicate: Option<&'a IndexPredicatePlan>,
-) -> Result<Option<(&'a IndexOperator, Value)>> {
-    let Some(predicate) = predicate else {
-        return Ok(None);
+) -> Result<IndexBound<'a>> {
+    let Some(IndexPredicatePlan { operator, expr }) = predicate else {
+        return Ok(IndexBound::Unbounded);
     };
-    let evaluated = evaluate(storage, stmt_context, None, None, &predicate.expr)?;
+    let evaluated = evaluate(storage, stmt_context, None, None, expr)?;
+    let Some((column, data_type)) = indexed_column(stmt_context, table_name, index_name) else {
+        return Ok(IndexBound::Untyped(operator, evaluated.try_into()?));
+    };
 
-    Ok(Some((&predicate.operator, evaluated.try_into()?)))
+    match evaluated.clone().try_into_value(data_type, true) {
+        Ok(value) => Ok(IndexBound::Typed(operator, value)),
+        Err(_) => Ok(IndexBound::Mismatched {
+            operator,
+            bound: evaluated,
+            column,
+        }),
+    }
 }
 
 pub fn fetch_columns(stmt_context: StatementContext<'_>, table_name: &str) -> Result<Vec<String>> {

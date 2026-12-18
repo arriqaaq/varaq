@@ -90,9 +90,20 @@ pub(super) fn execute<'a, T: GStore>(
             asc,
             predicate,
         } => prepare_source(source, move |_| {
-            let predicate = evaluate_index_predicate(storage, stmt_context, predicate.as_ref())?;
+            let bound = evaluate_index_predicate(
+                storage,
+                stmt_context,
+                &table.name,
+                name,
+                predicate.as_ref(),
+            )?;
+            let rows = storage.scan_indexed_data(&table.name, name, *asc, bound.seek())?;
+            let rows = rows.filter(move |row| {
+                row.as_ref()
+                    .map_or(true, |(_, values)| bound.admits(values))
+            });
 
-            storage.scan_indexed_data(&table.name, name, *asc, predicate)
+            Ok(Box::new(rows))
         }),
     };
 

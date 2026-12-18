@@ -4,6 +4,7 @@ use {
         BigDecimalExt, Tribool, Value,
         value::{parse_time, parse_timestamp, parse_uuid},
     },
+    bigdecimal::BigDecimal,
     chrono::NaiveDate,
     std::{
         borrow::Cow,
@@ -71,6 +72,9 @@ fn value_eq_with_literal(value: &Value, literal: &Evaluated<'_>) -> Tribool {
         }
         (Value::F32(l), Evaluated::Number(r)) => Tribool::from(r.to_f32().is_some_and(|r| *l == r)),
         (Value::F64(l), Evaluated::Number(r)) => Tribool::from(r.to_f64().is_some_and(|r| *l == r)),
+        (Value::Decimal(l), Evaluated::Number(r)) => {
+            Tribool::from(BigDecimal::new(l.mantissa().into(), i64::from(l.scale())) == **r)
+        }
         (Value::Str(l), Evaluated::Text(r)) => Tribool::from(l == r.as_ref()),
         (Value::Date(l), Evaluated::Text(r)) => match r.parse::<NaiveDate>() {
             Ok(r) => Tribool::from(l == &r),
@@ -113,6 +117,7 @@ mod tests {
         crate::data::{Value, value::parse_uuid},
         bigdecimal::BigDecimal,
         chrono::{NaiveDate, NaiveDateTime, NaiveTime},
+        rust_decimal::Decimal,
         std::{borrow::Cow, net::IpAddr, str::FromStr},
     };
 
@@ -190,6 +195,14 @@ mod tests {
         assert_eq!(
             True,
             value_eq_with_literal(&Value::F64(7.123), &num!("7.123"))
+        );
+        assert_eq!(
+            True,
+            value_eq_with_literal(&Value::Decimal(Decimal::new(50, 2)), &num!("0.5"))
+        );
+        assert_eq!(
+            False,
+            value_eq_with_literal(&Value::Decimal(Decimal::new(101, 2)), &num!("1.1"))
         );
         assert_eq!(
             True,
