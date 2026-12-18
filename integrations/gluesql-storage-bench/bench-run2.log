@@ -1,0 +1,155 @@
+    Finished `bench` profile [optimized] target(s) in 0.09s
+     Running benches/gluesql_benchmark.rs (/tmp/claude-0/s/587786827379/scratchpad/gsb-target/release/deps/gluesql_benchmark-7267b16850be928b)
+Benchmarking insert_one/redb
+Benchmarking insert_one/redb: Warming up for 3.0000 s
+Benchmarking insert_one/redb: Collecting 100 samples in estimated 5.4810 s (25k iterations)
+Benchmarking insert_one/redb: Analyzing
+insert_one/redb         time:   [232.21 µs 244.08 µs 255.67 µs]
+Found 3 outliers among 100 measurements (3.00%)
+  3 (3.00%) high mild
+
+Benchmarking insert_one/varaq-file
+Benchmarking insert_one/varaq-file: Warming up for 3.0000 s
+Benchmarking insert_one/varaq-file: Collecting 100 samples in estimated 5.4454 s (45k iterations)
+Benchmarking insert_one/varaq-file: Analyzing
+insert_one/varaq-file   time:   [99.134 µs 104.16 µs 109.23 µs]
+Found 1 outliers among 100 measurements (1.00%)
+  1 (1.00%) high mild
+
+Benchmarking select_one/redb
+Benchmarking select_one/redb: Warming up for 3.0000 s
+Benchmarking select_one/redb: Collecting 100 samples in estimated 5.1410 s (1400 iterations)
+Benchmarking select_one/redb: Analyzing
+select_one/redb         time:   [2.7817 ms 2.8222 ms 2.8669 ms]
+Found 8 outliers among 100 measurements (8.00%)
+  4 (4.00%) high mild
+  4 (4.00%) high severe
+
+Benchmarking select_many/redb
+Benchmarking select_many/redb: Warming up for 3.0000 s
+Benchmarking select_many/redb: Collecting 100 samples in estimated 5.0236 s (1600 iterations)
+Benchmarking select_many/redb: Analyzing
+select_many/redb        time:   [3.5979 ms 3.7142 ms 3.8351 ms]
+
+Benchmarking select_one/varaq-file
+Benchmarking select_one/varaq-file: Warming up for 3.0000 s
+
+Warning: Unable to complete 100 samples in 5.0s. You may wish to increase target time to 10.0s, enable flat sampling, or reduce sample count to 40.
+Benchmarking select_one/varaq-file: Collecting 100 samples in estimated 9.9730 s (5050 iterations)
+Benchmarking select_one/varaq-file: Analyzing
+select_one/varaq-file   time:   [1.7479 ms 1.7815 ms 1.8125 ms]
+Found 14 outliers among 100 measurements (14.00%)
+  3 (3.00%) low severe
+  8 (8.00%) low mild
+  3 (3.00%) high mild
+
+Benchmarking select_many/varaq-file
+Benchmarking select_many/varaq-file: Warming up for 3.0000 s
+Benchmarking select_many/varaq-file: Collecting 100 samples in estimated 5.0465 s (2200 iterations)
+Benchmarking select_many/varaq-file: Analyzing
+select_many/varaq-file  time:   [2.1309 ms 2.1666 ms 2.2024 ms]
+Found 22 outliers among 100 measurements (22.00%)
+  1 (1.00%) low severe
+  16 (16.00%) low mild
+  3 (3.00%) high mild
+  2 (2.00%) high severe
+
+Benchmarking select_one_tainted/redb
+Benchmarking select_one_tainted/redb: Warming up for 3.0000 s
+Benchmarking select_one_tainted/redb: Collecting 100 samples in estimated 5.1407 s (1800 iterations)
+Benchmarking select_one_tainted/redb: Analyzing
+select_one_tainted/redb time:   [2.7284 ms 2.7494 ms 2.7726 ms]
+Found 10 outliers among 100 measurements (10.00%)
+  3 (3.00%) low mild
+  5 (5.00%) high mild
+  2 (2.00%) high severe
+
+Benchmarking select_many_tainted/redb
+Benchmarking select_many_tainted/redb: Warming up for 3.0000 s
+Benchmarking select_many_tainted/redb: Collecting 100 samples in estimated 5.0725 s (1600 iterations)
+Benchmarking select_many_tainted/redb: Analyzing
+select_many_tainted/redb
+                        time:   [3.0891 ms 3.1382 ms 3.1881 ms]
+Found 14 outliers among 100 measurements (14.00%)
+  10 (10.00%) low mild
+  3 (3.00%) high mild
+  1 (1.00%) high severe
+
+Benchmarking select_one_tainted/varaq-file
+Benchmarking select_one_tainted/varaq-file: Warming up for 3.0000 s
+Benchmarking select_one_tainted/varaq-file: Collecting 100 samples in estimated 5.0310 s (2500 iterations)
+Benchmarking select_one_tainted/varaq-file: Analyzing
+select_one_tainted/varaq-file
+                        time:   [1.9831 ms 2.0186 ms 2.0573 ms]
+Found 9 outliers among 100 measurements (9.00%)
+  6 (6.00%) high mild
+  3 (3.00%) high severe
+
+Benchmarking select_many_tainted/varaq-file
+Benchmarking select_many_tainted/varaq-file: Warming up for 3.0000 s
+Benchmarking select_many_tainted/varaq-file: Collecting 100 samples in estimated 5.1241 s (2200 iterations)
+Benchmarking select_many_tainted/varaq-file: Analyzing
+select_many_tainted/varaq-file
+                        time:   [2.0791 ms 2.1340 ms 2.1897 ms]
+
+Benchmarking insert_one_pk/redb
+Benchmarking insert_one_pk/redb: Warming up for 3.0000 s
+Benchmarking insert_one_pk/redb: Collecting 100 samples in estimated 5.0527 s (25k iterations)
+Benchmarking insert_one_pk/redb: Analyzing
+insert_one_pk/redb      time:   [192.58 µs 200.83 µs 210.14 µs]
+Found 3 outliers among 100 measurements (3.00%)
+  3 (3.00%) high mild
+
+Benchmarking insert_one_pk/varaq-file
+Benchmarking insert_one_pk/varaq-file: Warming up for 3.0000 s
+Benchmarking insert_one_pk/varaq-file: Collecting 100 samples in estimated 5.4155 s (56k iterations)
+Benchmarking insert_one_pk/varaq-file: Analyzing
+insert_one_pk/varaq-file
+                        time:   [90.438 µs 93.989 µs 97.497 µs]
+Found 2 outliers among 100 measurements (2.00%)
+  2 (2.00%) high mild
+
+Benchmarking select_one_pk/redb
+Benchmarking select_one_pk/redb: Warming up for 3.0000 s
+Benchmarking select_one_pk/redb: Collecting 100 samples in estimated 5.1626 s (50k iterations)
+Benchmarking select_one_pk/redb: Analyzing
+select_one_pk/redb      time:   [93.440 µs 96.609 µs 99.903 µs]
+Found 4 outliers among 100 measurements (4.00%)
+  2 (2.00%) low mild
+  1 (1.00%) high mild
+  1 (1.00%) high severe
+
+Benchmarking select_many_pk/redb
+Benchmarking select_many_pk/redb: Warming up for 3.0000 s
+Benchmarking select_many_pk/redb: Collecting 100 samples in estimated 5.1296 s (1500 iterations)
+Benchmarking select_many_pk/redb: Analyzing
+select_many_pk/redb     time:   [3.0915 ms 3.1591 ms 3.2392 ms]
+Found 11 outliers among 100 measurements (11.00%)
+  6 (6.00%) low mild
+  3 (3.00%) high mild
+  2 (2.00%) high severe
+
+Benchmarking select_one_pk/varaq-file
+Benchmarking select_one_pk/varaq-file: Warming up for 3.0000 s
+Benchmarking select_one_pk/varaq-file: Collecting 100 samples in estimated 5.0520 s (394k iterations)
+Benchmarking select_one_pk/varaq-file: Analyzing
+select_one_pk/varaq-file
+                        time:   [11.830 µs 12.086 µs 12.304 µs]
+Found 20 outliers among 100 measurements (20.00%)
+  2 (2.00%) low severe
+  16 (16.00%) low mild
+  1 (1.00%) high mild
+  1 (1.00%) high severe
+
+Benchmarking select_many_pk/varaq-file
+Benchmarking select_many_pk/varaq-file: Warming up for 3.0000 s
+Benchmarking select_many_pk/varaq-file: Collecting 100 samples in estimated 5.2019 s (2400 iterations)
+Benchmarking select_many_pk/varaq-file: Analyzing
+select_many_pk/varaq-file
+                        time:   [2.1449 ms 2.1547 ms 2.1654 ms]
+Found 13 outliers among 100 measurements (13.00%)
+  9 (9.00%) low mild
+  1 (1.00%) high mild
+  3 (3.00%) high severe
+
+exit 0

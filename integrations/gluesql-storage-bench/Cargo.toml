@@ -1,0 +1,23 @@
+[package]
+name = "gluesql-storage-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Not part of Varaq's workspace.
+[workspace]
+
+# GlueSQL at the commit that adds gluesql-varaq-storage (arriqaaq/gluesql, branch varaq-storage).
+[dependencies]
+gluesql-core = { git = "https://github.com/arriqaaq/gluesql", rev = "c5ee5076d0ae6f1b0b5cde302be23c524ee21835" }
+gluesql_memory_storage = { git = "https://github.com/arriqaaq/gluesql", rev = "c5ee5076d0ae6f1b0b5cde302be23c524ee21835" }
+gluesql-redb-storage = { git = "https://github.com/arriqaaq/gluesql", rev = "c5ee5076d0ae6f1b0b5cde302be23c524ee21835" }
+gluesql-sqlite-storage = { git = "https://github.com/arriqaaq/gluesql", rev = "c5ee5076d0ae6f1b0b5cde302be23c524ee21835" }
+gluesql-varaq-storage = { git = "https://github.com/arriqaaq/gluesql", rev = "c5ee5076d0ae6f1b0b5cde302be23c524ee21835" }
+
+[dev-dependencies]
+criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "gluesql_benchmark"
+harness = false
