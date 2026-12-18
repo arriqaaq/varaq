@@ -1,5 +1,3 @@
-//! GlueSQL's own storage test suite, run against a Varaq store in memory.
-
 use {
     gluesql_core::prelude::Glue,
     test_suite::*,
@@ -12,11 +10,16 @@ struct VaraqTester {
 
 impl Tester<VaraqStorage<'static>> for VaraqTester {
     fn new(_namespace: &str) -> Self {
-        // A connection borrows its database, and a tester must own both: each test's small
-        // in-memory store is leaked for the life of the test process.
-        let options = Options { workers: 1, pool_pages: 256, ..Options::default() };
-        let database = Box::leak(Box::new(Database::in_memory(options).expect("in-memory store")));
-        Self { glue: database.glue().expect("a free connection") }
+        // A connection borrows its database, and a tester holds only the connection: each test
+        // leaks its small store in memory.
+        let options = Options { workers: 1, pool_pages: 64, ..Options::default() };
+        let database = Database::in_memory(options).expect("[VaraqTester] failed to create store");
+        // A connection borrows its database, and the suite keeps a connection for a whole test,
+        // so each test's small database is leaked to outlive it.
+        let database = Box::leak(Box::new(database));
+        let glue = Glue::new(database.connect().expect("[VaraqTester] no free connection"));
+
+        Self { glue }
     }
 
     fn get_glue(&mut self) -> &mut Glue<VaraqStorage<'static>> {

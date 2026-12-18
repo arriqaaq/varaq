@@ -1,27 +1,34 @@
-//! SQL over Varaq: a [GlueSQL](https://gluesql.org) storage whose tables, indexes and
-//! transactions live in one Varaq store.
+//! A `GlueSQL` storage over [Varaq](https://crates.io/crates/varaq), an embedded transactional
+//! key-value store.
 //!
-//! GlueSQL parses, plans and runs the SQL; this crate maps what it asks of a storage onto Varaq's
-//! ordered keyspace (see [`keys`](crate::keys) for the layout) and its transactions. A
-//! [`Database`] is the store; each connection ([`Database::connect`] or [`Database::glue`]) runs
-//! on one of its workers.
+//! A [`Database`] is one Varaq store, in memory or in a directory. Each connection
+//! ([`Database::connect`] or [`Database::glue`]) runs on one of the store's workers. Tables,
+//! rows and indexes share the store's one ordered keyspace, and every statement runs in a
+//! Varaq transaction.
 //!
-//! By default writers are serialized as SQLite serializes them ([`Isolation::Serializable`]):
-//! readers each read their own snapshot and never wait, and one transaction writes at a time.
+//! ```
+//! use varaq_gluesql::{Database, Options};
+//!
+//! let database = Database::in_memory(Options::default()).unwrap();
+//! let mut glue = database.glue().unwrap();
+//! glue.execute("CREATE TABLE item (id INTEGER PRIMARY KEY, name TEXT)")
+//!     .unwrap();
+//! glue.execute("INSERT INTO item VALUES (1, 'one'), (2, 'two')")
+//!     .unwrap();
+//! ```
 
 mod alter;
 mod core;
 mod database;
 mod error;
 mod index;
-pub mod keys;
+mod keys;
 mod planner;
 
 pub use {
     crate::core::VaraqStorage,
-    database::{Database, Isolation, Options},
+    database::{Checkpointer, Database, Durability, FileOptions, Isolation, Options},
     error::StorageError,
-    varaq::txn::db::Durability,
 };
 
 use gluesql_core::{
@@ -59,10 +66,10 @@ impl Store for VaraqStorage<'_> {
             Ok(core::decode_row(&bytes)?)
         });
         let ScanColumns::Selected(selected) = columns else {
-            return Ok(Box::new(rows));
+            return Ok(self.finish_if_idle(Box::new(rows)));
         };
         let positions: Vec<usize> = selected.iter().map(|(_, position)| *position).collect();
-        Ok(Box::new(rows.map(move |row: Result<(Key, Vec<Value>)>| {
+        let rows = rows.map(move |row: Result<(Key, Vec<Value>)>| {
             let (key, row) = row?;
             let mut wanted = positions.iter().copied().peekable();
             let row = row
@@ -71,7 +78,8 @@ impl Store for VaraqStorage<'_> {
                 .filter_map(|(i, value)| wanted.next_if_eq(&i).map(|_| value))
                 .collect();
             Ok((key, row))
-        })))
+        });
+        Ok(self.finish_if_idle(Box::new(rows)))
     }
 }
 
@@ -90,9 +98,7 @@ impl StoreMut for VaraqStorage<'_> {
         };
         self.remove_under(&keys::rows(entry.id))?;
         self.remove_under(&keys::table_indexes(entry.id))?;
-        self.writer()?.remove(&keys::schema(table_name)).map_err(StorageError::from)?;
-        self.forget_tables();
-        Ok(())
+        Ok(self.remove_table(table_name)?)
     }
 
     fn append_data(&mut self, table_name: &str, rows: Vec<Vec<Value>>) -> Result<()> {
@@ -135,7 +141,7 @@ impl Index for VaraqStorage<'_> {
         cmp_value: Option<(&IndexOperator, Value)>,
     ) -> Result<RowIter<'a>> {
         let rows = self.scan_index(table_name, index_name, asc, cmp_value)?;
-        Ok(Box::new(rows.map(|row| row.map_err(Into::into))))
+        Ok(self.finish_if_idle(Box::new(rows.map(|row| row.map_err(Into::into)))))
     }
 }
 

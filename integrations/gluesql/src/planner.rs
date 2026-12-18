@@ -12,7 +12,7 @@ use {
     },
 };
 
-/// GlueSQL's standard planning passes, including primary-key lookups and index scans.
+/// `GlueSQL`'s standard planning passes, including primary-key lookups and index scans.
 impl Planner for VaraqStorage<'_> {
     fn plan(&self, statement: StatementPlan) -> Result<StatementPlan> {
         let statement = plan_schema_map(self, statement)?;

@@ -7,7 +7,9 @@ use {
     gluesql_redb_storage::RedbStorage,
     gluesql_sqlite_storage::SqliteStorage,
     std::{path::Path, time::Duration},
-    varaq_gluesql::{Database, Durability, Isolation, Options, VaraqStorage},
+    varaq_gluesql::{
+        Checkpointer, Database, Durability, FileOptions, Isolation, Options, VaraqStorage,
+    },
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -282,15 +284,19 @@ pub struct VaraqConfig {
     pub checkpointer: bool,
 }
 
-pub fn varaq_options(config: VaraqConfig, durability: Durability, isolation: Isolation) -> Options {
-    Options {
-        workers: config.workers,
-        pool_pages: config.pool_pages,
+pub fn varaq_options(config: VaraqConfig, isolation: Isolation) -> Options {
+    Options { workers: config.workers, pool_pages: config.pool_pages, isolation }
+}
+
+pub fn varaq_files(config: VaraqConfig, durability: Durability) -> FileOptions {
+    FileOptions {
         log_ring_bytes: LOG_RING_BYTES,
-        isolation,
         durability,
-        busy_timeout: Duration::from_secs(5),
-        checkpointer: config.checkpointer,
+        checkpointer: if config.checkpointer {
+            Checkpointer::Background
+        } else {
+            Checkpointer::OnCommit
+        },
     }
 }
 
@@ -300,9 +306,9 @@ pub fn varaq(
     durability: Durability,
     isolation: Isolation,
 ) -> Database {
-    let options = varaq_options(config, durability, isolation);
+    let options = varaq_options(config, isolation);
     match dir {
-        Some(dir) => Database::open(dir, options),
+        Some(dir) => Database::open(dir, options, varaq_files(config, durability)),
         None => Database::in_memory(options),
     }
     .expect("varaq store")

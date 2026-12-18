@@ -7,7 +7,7 @@ use {
     gluesql_redb_storage::RedbStorage,
     gluesql_sqlite_storage::SqliteStorage,
     std::path::{Path, PathBuf},
-    varaq_gluesql::{Database, Durability, Isolation, Options},
+    varaq_gluesql::{Checkpointer, Database, Durability, FileOptions, Isolation, Options},
 };
 
 /// Something that runs SQL text and returns the rows of its last statement, if any.
@@ -140,16 +140,13 @@ impl Backend {
     }
 }
 
-pub fn varaq_options(workers: usize, pool_pages: usize, durability: Durability) -> Options {
+pub fn varaq_options(workers: usize, pool_pages: usize) -> Options {
     // GlueSQL's benchmark runs one connection, so isolation does not matter; keep SQLite's.
-    Options {
-        workers,
-        pool_pages,
-        log_ring_bytes: 64 << 20,
-        isolation: Isolation::Serializable,
-        durability,
-        ..Options::default()
-    }
+    Options { workers, pool_pages, isolation: Isolation::default() }
+}
+
+pub fn varaq_files(durability: Durability) -> FileOptions {
+    FileOptions { log_ring_bytes: 64 << 20, durability, checkpointer: Checkpointer::Background }
 }
 
 /// A fresh, empty directory for one run.
@@ -173,8 +170,7 @@ pub fn with_backend(backend: Backend, dir: &Path, pool_pages: usize, f: impl FnO
         }
         Backend::Redb => f(&mut Glue::new(RedbStorage::new(dir.join("db.redb")).expect("redb"))),
         Backend::VaraqMemory => {
-            let options = varaq_options(1, pool_pages, Durability::Durable);
-            let db = Database::in_memory(options).expect("varaq");
+            let db = Database::in_memory(varaq_options(1, pool_pages)).expect("varaq");
             f(&mut db.glue().expect("connection"));
         }
         Backend::VaraqFile | Backend::VaraqFileEventual => {
@@ -183,8 +179,12 @@ pub fn with_backend(backend: Backend, dir: &Path, pool_pages: usize, f: impl FnO
             } else {
                 Durability::Eventual
             };
-            let db = Database::open(dir.join("varaq"), varaq_options(1, pool_pages, durability))
-                .expect("varaq");
+            let db = Database::open(
+                dir.join("varaq"),
+                varaq_options(1, pool_pages),
+                varaq_files(durability),
+            )
+            .expect("varaq");
             f(&mut db.glue().expect("connection"));
         }
         Backend::Sled => {

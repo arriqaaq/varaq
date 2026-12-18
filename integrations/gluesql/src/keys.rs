@@ -4,31 +4,42 @@
 //!
 //! | Key | Value |
 //! |---|---|
-//! | `META` · name | counters, such as the next table id |
-//! | `SCHEMA` · table name | the table's id and its GlueSQL schema |
-//! | `ROW` · table id · row key | the row's GlueSQL key and values |
+//! | `META` · name | the format version and the next table id |
+//! | `SCHEMA` · table name | the table's id and its `GlueSQL` schema |
+//! | `ROW` · table id · row key | the row's `GlueSQL` key and values |
 //! | `INDEX` · table id · index name · indexed value · row key | the row key |
 //!
 //! A table is named in its rows and index entries by a 4-byte id, not by its name, so renaming a
 //! table rewrites one entry. Ids are never reused, so rows left by a dropped table can never be
 //! read as another table's.
 //!
-//! Row keys are GlueSQL's `Key::to_cmp_be_bytes`, whose byte order is SQL order. They are the last
+//! Row keys are `GlueSQL`'s `Key::to_cmp_be_bytes`, whose byte order is SQL order. They are the last
 //! part of a row key, so they need no delimiter. An indexed value is followed by the row key, so
 //! it is escaped to be self-delimiting while keeping its order: a zero byte is written as
 //! `00 FF` and the value ends with `00 00`.
 
-pub(crate) const META: u8 = 0x00;
-pub(crate) const SCHEMA: u8 = 0x01;
-pub(crate) const ROW: u8 = 0x02;
-pub(crate) const INDEX: u8 = 0x03;
+const META: u8 = 0x00;
+const SCHEMA: u8 = 0x01;
+const ROW: u8 = 0x02;
+const INDEX: u8 = 0x03;
 
+pub(crate) const FORMAT_VERSION: &[u8] = b"format-version";
 pub(crate) const NEXT_TABLE_ID: &[u8] = b"next-table-id";
+const FENCE: &[u8] = b"fence";
 
 pub(crate) fn meta(name: &[u8]) -> Vec<u8> {
     let mut key = Vec::with_capacity(1 + name.len());
     key.push(META);
     key.extend_from_slice(name);
+    key
+}
+
+/// A worker's fence. Under snapshot isolation, a transaction writes its worker's fence before
+/// its first write, and a schema change writes every worker's. Two writers on different workers
+/// never write the same fence; a schema change and any writer always do.
+pub(crate) fn fence(worker: usize) -> Vec<u8> {
+    let mut key = meta(FENCE);
+    key.extend_from_slice(&(worker as u64).to_be_bytes());
     key
 }
 
@@ -67,16 +78,14 @@ pub(crate) fn table_indexes(table: u32) -> Vec<u8> {
 /// The entries of one index.
 pub(crate) fn index(table: u32, index_name: &str) -> Vec<u8> {
     let mut key = table_indexes(table);
-    // The name is length-prefixed so that one index's name being a prefix of another's cannot
-    // make their entries interleave.
-    let len = u16::try_from(index_name.len()).unwrap_or(u16::MAX);
-    key.extend_from_slice(&len.to_be_bytes());
-    key.extend_from_slice(&index_name.as_bytes()[..usize::from(len)]);
+    // The name is escaped and terminated, so that one index's name being a prefix of another's
+    // cannot make their entries interleave.
+    push_escaped(&mut key, index_name.as_bytes());
     key
 }
 
 /// Appends `value`, escaped and terminated so that what follows it cannot change its order.
-pub(crate) fn push_escaped(key: &mut Vec<u8>, value: &[u8]) {
+fn push_escaped(key: &mut Vec<u8>, value: &[u8]) {
     for &byte in value {
         key.push(byte);
         if byte == 0 {
@@ -156,6 +165,14 @@ mod tests {
         let short = index(1, "a");
         let long = index(1, "ab");
         assert!(!long.starts_with(&short));
+    }
+
+    #[test]
+    fn long_index_names_stay_distinct() {
+        let name = |last: char| format!("{}{last}", "n".repeat(usize::from(u16::MAX)));
+        let (x, y) = (index(1, &name('x')), index(1, &name('y')));
+        assert_ne!(x, y);
+        assert!(!x.starts_with(&y) && !y.starts_with(&x));
     }
 
     #[test]

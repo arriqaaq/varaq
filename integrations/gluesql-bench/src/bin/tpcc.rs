@@ -245,12 +245,7 @@ fn run(engine: &str, args: &Args, dir: &Path) -> Report {
             } else {
                 Durability::Durable
             };
-            let db = varaq(
-                Some(&dir.join("varaq")),
-                config,
-                durability,
-                isolation_of(engine),
-            );
+            let db = varaq(Some(&dir.join("varaq")), config, durability, isolation_of(engine));
             on_many(args, || Glue21::new(db.connect().expect("connection"), true))
         }
         other => panic!("unknown engine {other}"),
@@ -258,9 +253,9 @@ fn run(engine: &str, args: &Args, dir: &Path) -> Report {
 }
 
 /// The `-si` engines let writers run at once (Varaq's snapshot isolation); the others serialize
-/// them, as SQLite does.
+/// them, as SQLite does, and wait up to 5 seconds for the writer lock.
 fn isolation_of(engine: &str) -> Isolation {
-    if engine.ends_with("-si") { Isolation::Snapshot } else { Isolation::Serializable }
+    if engine.ends_with("-si") { Isolation::Snapshot } else { Isolation::default() }
 }
 
 fn main() {

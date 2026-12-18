@@ -19,13 +19,13 @@ use {
 };
 
 /// The indexes of one table, ready to compute a row's index keys.
-pub(crate) struct Indexes {
+struct Indexes {
     columns: Vec<String>,
     indexes: Vec<(Vec<u8>, ExprPlan)>,
 }
 
 impl Indexes {
-    pub(crate) fn of(entry: &TableEntry) -> Self {
+    fn of(entry: &TableEntry) -> Self {
         Self {
             columns: column_names(&entry.schema),
             indexes: entry
@@ -37,7 +37,7 @@ impl Indexes {
         }
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    fn is_empty(&self) -> bool {
         self.indexes.is_empty()
     }
 
@@ -268,7 +268,7 @@ impl<'a, 'db> IndexedRows<'a, 'db> {
             .reader
             .tx()
             .get(&keys::row(self.table, row_key))?
-            .ok_or(StorageError::DanglingIndexEntry)?;
+            .ok_or(StorageError::ConflictDanglingIndexEntry)?;
         decode_row(&bytes)
     }
 }
@@ -285,5 +285,48 @@ impl Iterator for IndexedRows<'_, '_> {
             },
         };
         Some(self.row(&row_key))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use {
+        crate::{Database, Options, StorageError, keys},
+        gluesql_core::{
+            ast::IndexOperator,
+            data::Value,
+            prelude::Glue,
+            store::{Index, Transaction},
+        },
+    };
+
+    #[test]
+    fn an_index_entry_without_its_row_is_a_conflict() {
+        let database =
+            Database::in_memory(Options { workers: 1, pool_pages: 64, ..Options::default() })
+                .unwrap();
+        let mut glue = Glue::new(database.connect().unwrap());
+        glue.execute("CREATE TABLE item (id INTEGER PRIMARY KEY, name TEXT)").unwrap();
+        glue.execute("CREATE INDEX item_name ON item (name)").unwrap();
+
+        // An entry for 'ghost' that names row 7, which was never written.
+        let storage = &mut glue.storage;
+        let table = storage.table("item").unwrap().unwrap().id;
+        let row_key = gluesql_core::data::Key::I64(7).to_cmp_be_bytes().unwrap();
+        let value = Value::Str("ghost".to_owned()).to_cmp_be_bytes().unwrap();
+        let entry = keys::index_entry(&keys::index(table, "item_name"), &value, &row_key);
+        storage.begin(false).unwrap();
+        storage.writer().unwrap().insert(&entry, &row_key).unwrap();
+        storage.commit().unwrap();
+
+        let ghost = Value::Str("ghost".to_owned());
+        let mut rows = storage
+            .scan_indexed_data("item", "item_name", None, Some((&IndexOperator::Eq, ghost)))
+            .unwrap();
+        assert!(matches!(
+            rows.next(),
+            Some(Err(gluesql_core::error::Error::StorageMsg(message)))
+                if message == StorageError::ConflictDanglingIndexEntry.to_string()
+        ));
     }
 }

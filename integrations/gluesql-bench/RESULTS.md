@@ -19,8 +19,10 @@ writes: forcing a commit costs far less than on a physical disk, and the durable
 optimistic for every engine alike.
 
 **Versions.** GlueSQL 0.21.0 with its memory, redb (redb 2.6) and SQLite (rusqlite 0.41, bundled
-SQLite) storages; GlueSQL 0.20.0 with sled 0.34 (sled was dropped in 0.21); Varaq at this commit.
-Every GlueSQL 0.21 storage runs on GlueSQL's core as vendored in
+SQLite) storages; GlueSQL 0.20.0 with sled 0.34 (sled was dropped in 0.21); Varaq and the adapter at
+commit 8d0abb8. Since then the adapter has taken the reviewed storage of
+[gluesql/gluesql#2115](https://github.com/gluesql/gluesql/pull/2115) and the vendored core a second
+change (index bounds and `DECIMAL` keys); these tables were not measured again after them. Every GlueSQL 0.21 storage runs on GlueSQL's core as vendored in
 [`../gluesql/vendor`](../gluesql/vendor/README.md), patched so that `UPDATE` and `DELETE` read
 rows by primary key or index instead of scanning the table; section 2 also shows the runs on
 GlueSQL as released. GlueSQL 0.20 for sled is as released.
@@ -245,13 +247,13 @@ table.
 
 ## 3. Is Varaq set up right for this?
 
-Each Varaq store has a fixed number of workers, and each worker has its own log ring, snapshot
-slot and commit list; the adapter gives each connection a worker of its own. The TPC-C driver
-opens one worker per terminal, a 256 MiB buffer pool (65,536 pages) and a 64 MiB log ring per
-worker, and prints that setup with every run. One thing was wrong in the first round of
-results: the adapter never started Varaq's checkpointer thread, so the commit that crossed each
-checkpoint step wrote pages back itself before returning. `Options::checkpointer` now starts it
-for every store on files, and is on by default. The runs below change one setting at a time, on
+Each Varaq store has a fixed number of workers, and each worker has its own log ring, snapshot slot
+and commit list; the adapter gives each connection a worker of its own. The TPC-C driver opens one
+worker per terminal, a 256 MiB buffer pool (65,536 pages) and a 64 MiB log ring per worker, and
+prints that setup with every run. One thing was wrong in the first round of results: the adapter
+never started Varaq's checkpointer thread, so the commit that crossed each checkpoint step wrote
+pages back itself before returning. `FileOptions::checkpointer` now starts it for every store on
+files (`Checkpointer::Background`, the default). The runs below change one setting at a time, on
 the keyed `UPDATE`/`DELETE` core, 30 s each unless marked. They were made in another session from
 section 2's tables, so compare them with each other.
 

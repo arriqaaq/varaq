@@ -2,7 +2,11 @@
 //! hold their values by position. Adding or dropping a column rewrites every row.
 
 use {
-    crate::{VaraqStorage, core::Result, core::encode_row, error::StorageError, keys},
+    crate::{
+        VaraqStorage,
+        core::{Result, encode_row},
+        error::StorageError,
+    },
     gluesql_core::{
         ast::{ColumnDef, Expr, Function},
         data::Value,
@@ -17,11 +21,11 @@ impl VaraqStorage<'_> {
             .ok_or_else(|| AlterTableError::TableNotFound(table_name.to_owned()))?;
         // GlueSQL does not check the new name; taking it would orphan the other table's rows.
         if self.table(new_table_name)?.is_some() {
-            return Err(StorageError::TableExists(new_table_name.to_owned()));
+            return Err(StorageError::RenameTargetTableExists(new_table_name.to_owned()));
         }
         let mut schema = entry.schema.clone();
         new_table_name.clone_into(&mut schema.table_name);
-        self.writer()?.remove(&keys::schema(table_name))?;
+        self.remove_table(table_name)?;
         self.put_table(entry.id, &schema)
     }
 
@@ -101,7 +105,7 @@ impl VaraqStorage<'_> {
         columns.remove(position);
         self.rewrite_rows(entry.id, |row| {
             if position >= row.len() {
-                return Err(StorageError::Corrupt("row shorter than its schema"));
+                return Err(StorageError::ConflictDroppingColumnIndex(position));
             }
             row.remove(position);
             Ok(())
@@ -124,13 +128,9 @@ impl VaraqStorage<'_> {
     }
 }
 
-/// Renames a column where an index expression names it. Refuses expressions it cannot follow.
+/// Renames a column where an index expression names it. Refuses expressions that `GlueSQL`'s
+/// planner does not accept in an index.
 fn rename_in_expr(expr: &mut Expr, old_name: &str, new_name: &str) -> Result<()> {
-    let unsupported = || {
-        StorageError::Glue(gluesql_core::error::Error::StorageMsg(
-            "cannot rename a column used by this index expression".to_owned(),
-        ))
-    };
     match expr {
         Expr::Identifier(name) if name == old_name => new_name.clone_into(name),
         Expr::Identifier(_) | Expr::Literal(_) | Expr::TypedString { .. } => {}
@@ -143,9 +143,73 @@ fn rename_in_expr(expr: &mut Expr, old_name: &str, new_name: &str) -> Result<()>
         }
         Expr::Function(function) => match function.as_mut() {
             Function::Cast { expr: inner, .. } => rename_in_expr(inner, old_name, new_name)?,
-            _ => return Err(unsupported()),
+            _ => return Err(StorageError::ConflictRenamingIndexExpression),
         },
-        _ => return Err(unsupported()),
+        _ => return Err(StorageError::ConflictRenamingIndexExpression),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use {
+        crate::{Database, Options, StorageError, core::encode_row, keys},
+        gluesql_core::{
+            ast::{Expr, OrderByExpr},
+            data::{Key, Value},
+            prelude::Glue,
+            store::{IndexMut, Transaction},
+        },
+    };
+
+    fn database() -> Database {
+        Database::in_memory(Options { workers: 1, pool_pages: 64, ..Options::default() }).unwrap()
+    }
+
+    #[test]
+    fn dropping_a_column_a_row_does_not_have_is_a_conflict() {
+        let database = database();
+        let mut glue = Glue::new(database.connect().unwrap());
+        glue.execute("CREATE TABLE item (id INTEGER PRIMARY KEY, a INTEGER, b INTEGER)").unwrap();
+
+        // A row with one value where the schema has three.
+        let storage = &mut glue.storage;
+        let table = storage.table("item").unwrap().unwrap().id;
+        let key = Key::I64(1);
+        let row = encode_row(&key, &[Value::I64(1)]).unwrap();
+        storage.begin(false).unwrap();
+        storage
+            .writer()
+            .unwrap()
+            .insert(&keys::row(table, &key.to_cmp_be_bytes().unwrap()), &row)
+            .unwrap();
+
+        assert!(matches!(
+            storage.drop_table_column("item", "b", false),
+            Err(StorageError::ConflictDroppingColumnIndex(2))
+        ));
+    }
+
+    #[test]
+    fn renaming_a_column_in_an_unsupported_index_expression_is_a_conflict() {
+        let database = database();
+        let mut glue = Glue::new(database.connect().unwrap());
+        glue.execute("CREATE TABLE item (id INTEGER PRIMARY KEY, name TEXT)").unwrap();
+
+        // GlueSQL's planner refuses a function other than CAST in an index; a direct call does not.
+        let storage = &mut glue.storage;
+        let upper = OrderByExpr {
+            expr: Expr::Function(Box::new(gluesql_core::ast::Function::Upper(Expr::Identifier(
+                "name".to_owned(),
+            )))),
+            asc: None,
+        };
+        storage.begin(false).unwrap();
+        storage.create_index("item", "item_upper", &upper).unwrap();
+
+        assert!(matches!(
+            storage.rename_table_column("item", "name", "title"),
+            Err(StorageError::ConflictRenamingIndexExpression)
+        ));
+    }
 }
