@@ -106,7 +106,7 @@ The rest of each count comes from creating the store and the table. `redb` and `
   - There is no index on `id`, or the filter is a range. GlueSQL's primary-key planner uses the key only for `id = value`.
   - Scanning 5,000 rows takes about 2 ms on Varaq and 3 ms on redb: Varaq is 1.3 to 1.7 times faster.
   - The memory storage, which does no I/O, takes 2.3–2.7 ms. Varaq's scans are at about the same level, so their time goes mostly to GlueSQL evaluating the filter on each row.
-- **SQLite is much faster than every other storage on these scans**: 10 to 21 times faster than Varaq and 15 to 33 times faster than redb. GlueSQL's SQLite storage hands the `WHERE` clause to SQLite (`planner/native_filter.rs`), which filters the rows before GlueSQL decodes them. Varaq and redb return every row to GlueSQL.
+- **SQLite is much faster than every other storage on these scans**: about 10 to 21 times faster than Varaq and 15 to 33 times faster than redb. GlueSQL's SQLite storage hands the `WHERE` clause to SQLite (`planner/native_filter.rs`), which filters the rows before GlueSQL decodes them. Varaq and redb return every row to GlueSQL.
 - **In memory, the memory storage inserts faster than Varaq** (10 µs against 15 µs). On scans, Varaq in memory is as fast as the memory storage, or up to 17% faster.
 - **This was measured on a shared VM.** The [second run](#second-run) shows how far the redb and Varaq numbers moved between two runs.
 
