@@ -5,8 +5,16 @@ runs:
   steps:
     - name: Install system dependencies
       shell: bash
+      # Refresh Ubuntu's own archive and nothing else: every package below comes
+      # from it. A plain `apt-get update` also refreshes each third-party source
+      # the runner image carries, and exits 100 when one of them fails, which
+      # stopped the nightly run on 2026-12-15 before any model was checked
+      # (packages.microsoft.com answered 403; issue #11).
       run: |
-        sudo apt-get update
+        ubuntu=/etc/apt/sources.list.d/ubuntu.sources
+        [ -f "$ubuntu" ] || ubuntu=/etc/apt/sources.list
+        sudo apt-get update -o Dir::Etc::SourceList="$ubuntu" -o Dir::Etc::SourceParts=- \
+          -o APT::Get::List-Cleanup=0
         sudo apt-get install -y --no-install-recommends clang lld libc++-dev libc++abi-dev
 
     - name: Install elan
