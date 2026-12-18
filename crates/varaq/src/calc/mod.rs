@@ -225,12 +225,12 @@ pub fn balanced_split_point(sizes: &[u32]) -> usize {
 #[inline]
 #[allow(clippy::fn_params_excessive_bools)]
 pub fn covers_by(
-    lower_empty: bool,
+    lower_unbounded: bool,
     lower_below_key: bool,
-    upper_empty: bool,
+    upper_unbounded: bool,
     key_at_or_below_upper: bool,
 ) -> bool {
-    (lower_empty || lower_below_key) && (upper_empty || key_at_or_below_upper)
+    (lower_unbounded || lower_below_key) && (upper_unbounded || key_at_or_below_upper)
 }
 #[inline(always)]
 #[allow(clippy::inline_always)]

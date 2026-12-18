@@ -328,16 +328,16 @@ impl Tree {
     fn with_split_scratch<R>(f: impl FnOnce(&mut Node, &mut Node) -> R) -> R {
         std::thread_local! {
             static SCRATCH : core::cell::RefCell < (Node, Node) > =
-            core::cell::RefCell::new((Node::new(PageKind::Leaf, b"", b""),
-            Node::new(PageKind::Leaf, b"", b""),));
+            core::cell::RefCell::new((Node::new(PageKind::Leaf, None, None),
+            Node::new(PageKind::Leaf, None, None),));
         }
         SCRATCH.with(|cell| {
             if let Ok(mut pair) = cell.try_borrow_mut() {
                 let (lhs, rhs) = &mut *pair;
                 f(lhs, rhs)
             } else {
-                let mut lhs = Node::new(PageKind::Leaf, b"", b"");
-                let mut rhs = Node::new(PageKind::Leaf, b"", b"");
+                let mut lhs = Node::new(PageKind::Leaf, None, None);
+                let mut rhs = Node::new(PageKind::Leaf, None, None);
                 f(&mut lhs, &mut rhs)
             }
         })
@@ -347,19 +347,19 @@ impl Tree {
     ) -> R {
         std::thread_local! {
             static REBALANCE_SCRATCH : core::cell::RefCell < [Node; 4] > =
-            core::cell::RefCell::new([Node::new(PageKind::Leaf, b"", b""),
-            Node::new(PageKind::Leaf, b"", b""), Node::new(PageKind::Leaf, b"", b""),
-            Node::new(PageKind::Inner, b"", b""),]);
+            core::cell::RefCell::new([Node::new(PageKind::Leaf, None, None),
+            Node::new(PageKind::Leaf, None, None), Node::new(PageKind::Leaf, None, None),
+            Node::new(PageKind::Inner, None, None),]);
         }
         REBALANCE_SCRATCH.with(|cell| {
             if let Ok(mut arr) = cell.try_borrow_mut() {
                 let [left, mid, right, parent] = &mut *arr;
                 f(left, mid, right, parent)
             } else {
-                let mut left = Node::new(PageKind::Leaf, b"", b"");
-                let mut mid = Node::new(PageKind::Leaf, b"", b"");
-                let mut right = Node::new(PageKind::Leaf, b"", b"");
-                let mut parent = Node::new(PageKind::Inner, b"", b"");
+                let mut left = Node::new(PageKind::Leaf, None, None);
+                let mut mid = Node::new(PageKind::Leaf, None, None);
+                let mut right = Node::new(PageKind::Leaf, None, None);
+                let mut parent = Node::new(PageKind::Inner, None, None);
                 f(&mut left, &mut mid, &mut right, &mut parent)
             }
         })

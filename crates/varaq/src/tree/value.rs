@@ -472,7 +472,7 @@ impl Tree {
         let mut outcome =
             self.write_value(key, value, (expect, undo), (separate, staged), true, &mut fresh);
         if matches!(outcome, Ok(Attempt::NeedsPage)) {
-            let mut page = Node::new(PageKind::Value, b"", b"");
+            let mut page = Node::new(PageKind::Value, None, None);
             let rest = &value[crate::node::separated::local_len(self.keep_local, value.len())..];
             if place(&mut page, key, b"", rest) != Ok(true) {
                 return Err(Stop::Refuse(Error::EntryTooLarge));

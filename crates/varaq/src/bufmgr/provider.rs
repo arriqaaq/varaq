@@ -427,7 +427,7 @@ fn write_retired(
             unwritten.push(retired);
             continue;
         }
-        let mut node = crate::node::Node::empty(retired.kind, &[], &[]);
+        let mut node = crate::node::Node::empty(retired.kind, None, None);
         node.set_gsn(retired.gsn);
         let mut bytes = node.to_page_bytes();
         checksum::stamp(&mut bytes, retired.page);

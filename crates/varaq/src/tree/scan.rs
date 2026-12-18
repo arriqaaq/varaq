@@ -346,7 +346,7 @@ impl Tree {
         }
         let end = if batch.local {
             let copy =
-                batch.leaf.get_or_insert_with(|| Box::new(Node::new(PageKind::Leaf, b"", b"")));
+                batch.leaf.get_or_insert_with(|| Box::new(Node::new(PageKind::Leaf, None, None)));
             match &held {
                 Some(h) => **copy = h.get(),
                 None => **copy = guard.read()?,
@@ -379,14 +379,14 @@ impl Tree {
                 break;
             }
         }
-        leaf.upper_fence_into(&mut batch.fence)?;
+        let bounded = leaf.upper_fence_into(&mut batch.fence)?;
         let right = leaf.right()?;
         if held.is_none() {
             guard.recheck()?;
         }
         drop(held);
         let _ = latch;
-        Ok((!batch.fence.is_empty(), right, guard, frame))
+        Ok((bounded, right, guard, frame))
     }
     fn read_leaf_via<'t>(
         &'t self,
@@ -440,7 +440,7 @@ impl Tree {
             n
         } else if batch.local {
             let copy =
-                batch.leaf.get_or_insert_with(|| Box::new(Node::new(PageKind::Leaf, b"", b"")));
+                batch.leaf.get_or_insert_with(|| Box::new(Node::new(PageKind::Leaf, None, None)));
             **copy = guard.read()?;
             batch.first = at;
             n
@@ -469,10 +469,10 @@ impl Tree {
                 break;
             }
         }
-        leaf.upper_fence_into(&mut batch.fence)?;
+        let bounded = leaf.upper_fence_into(&mut batch.fence)?;
         let right = leaf.right()?;
         guard.recheck()?;
-        Ok(Some((!batch.fence.is_empty(), right, guard, resolved.frame)))
+        Ok(Some((bounded, right, guard, resolved.frame)))
     }
     #[cold]
     #[inline(never)]

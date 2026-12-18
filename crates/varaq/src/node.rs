@@ -138,8 +138,6 @@ pub mod blob {
         put16(out, offsets::SPACE_USED, bytes.len() as u16);
         put16(out, offsets::DATA_OFFSET, HEADER_BYTES as u16);
         out[offsets::KIND] = PageKind::Blob as u8;
-        put16(out, offsets::LOWER_FENCE, PAGE_SIZE as u16);
-        put16(out, offsets::UPPER_FENCE, PAGE_SIZE as u16);
         out[offsets::UPPER..offsets::UPPER + 8].copy_from_slice(&serial.to_le_bytes());
         out[offsets::RIGHT..offsets::RIGHT + 8].copy_from_slice(&index.to_le_bytes());
         out[HEADER_BYTES..HEADER_BYTES + bytes.len()].copy_from_slice(bytes);
@@ -201,6 +199,21 @@ pub struct Fence {
     offset: u16,
     len: u16,
 }
+impl Fence {
+    pub const UNBOUNDED: Self = Self { offset: 0, len: 0 };
+}
+#[must_use]
+#[inline]
+#[allow(clippy::option_option)]
+pub fn fence_extent(offset: usize, len: usize, end: usize) -> Option<Option<(usize, usize)>> {
+    if offset == 0 && len == 0 {
+        Some(None)
+    } else if offset >= HEADER_BYTES && offset.checked_add(len).is_some_and(|e| e <= end) {
+        Some(Some((offset, len)))
+    } else {
+        None
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Slot {
     pub offset: u16,
@@ -235,6 +248,12 @@ impl Slot {
 }
 fn shared_len(lower: &[u8], upper: &[u8]) -> usize {
     lower.iter().zip(upper.iter()).take_while(|(a, b)| a == b).count()
+}
+fn fences_share(lower: Option<&[u8]>, upper: Option<&[u8]>) -> usize {
+    match (lower, upper) {
+        (Some(lower), Some(upper)) => shared_len(lower, upper),
+        _ => 0,
+    }
 }
 #[must_use]
 pub fn head_of(key: &[u8]) -> u32 {
@@ -299,10 +318,10 @@ impl Node {
         unsafe { core::ptr::read_unaligned(core::ptr::from_ref(self).cast::<[u8; PAGE_SIZE]>()) }
     }
     #[must_use]
-    pub fn new(kind: PageKind, lower: &[u8], upper: &[u8]) -> Self {
+    pub fn new(kind: PageKind, lower: Option<&[u8]>, upper: Option<&[u8]>) -> Self {
         Self::empty(kind as u8, lower, upper)
     }
-    pub(crate) fn empty(kind: u8, lower: &[u8], upper: &[u8]) -> Self {
+    pub(crate) fn empty(kind: u8, lower: Option<&[u8]>, upper: Option<&[u8]>) -> Self {
         let mut node = Self {
             checksum: 0,
             count: 0,
@@ -319,13 +338,13 @@ impl Node {
             hints: [0; HINT_COUNT],
             data: [0; DATA_BYTES],
         };
-        node.lower_fence = node.store(lower);
-        node.upper_fence = node.store(upper);
-        node.prefix_len = shared_len(lower, upper) as u16;
+        node.lower_fence = node.store_fence(lower);
+        node.upper_fence = node.store_fence(upper);
+        node.prefix_len = fences_share(lower, upper) as u16;
         node
     }
     #[allow(clippy::used_underscore_binding)]
-    pub(crate) fn reset_empty(&mut self, kind: u8, lower: &[u8], upper: &[u8]) {
+    pub(crate) fn reset_empty(&mut self, kind: u8, lower: Option<&[u8]>, upper: Option<&[u8]>) {
         self.checksum = 0;
         self.count = 0;
         self.space_used = 0;
@@ -339,9 +358,9 @@ impl Node {
         self.right = 0;
         self.gsn = 0;
         self.hints = [0; HINT_COUNT];
-        self.lower_fence = self.store(lower);
-        self.upper_fence = self.store(upper);
-        self.prefix_len = shared_len(lower, upper) as u16;
+        self.lower_fence = self.store_fence(lower);
+        self.upper_fence = self.store_fence(upper);
+        self.prefix_len = fences_share(lower, upper) as u16;
     }
     #[must_use]
     pub fn blob_page(serial: u64, index: u64, bytes: &[u8]) -> Self {
@@ -395,24 +414,24 @@ impl Node {
     }
     #[must_use]
     pub fn prefix(&self) -> &[u8] {
-        let f = self.lower_fence;
-        &self.data[Self::rel(f.offset)..Self::rel(f.offset) + self.prefix_len as usize]
+        self.lower_fence().map_or(&[], |lower| &lower[..self.prefix_len as usize])
     }
     #[must_use]
-    pub fn lower_fence(&self) -> &[u8] {
-        self.fence_bytes(self.lower_fence)
+    pub fn lower_fence(&self) -> Option<&[u8]> {
+        self.fence(self.lower_fence)
     }
     #[must_use]
-    pub fn upper_fence(&self) -> &[u8] {
-        self.fence_bytes(self.upper_fence)
+    pub fn upper_fence(&self) -> Option<&[u8]> {
+        self.fence(self.upper_fence)
     }
     #[must_use]
     pub fn covers(&self, key: &[u8]) -> bool {
+        let (lower, upper) = (self.lower_fence(), self.upper_fence());
         crate::calc::covers_by(
-            self.lower_fence().is_empty(),
-            key > self.lower_fence(),
-            self.upper_fence().is_empty(),
-            key <= self.upper_fence(),
+            lower.is_none(),
+            lower.is_some_and(|lower| key > lower),
+            upper.is_none(),
+            upper.is_some_and(|upper| key <= upper),
         )
     }
     #[must_use]
@@ -450,20 +469,19 @@ impl Node {
             let o = offset as usize;
             o >= HEADER_BYTES && o + len as usize <= PAGE_SIZE
         };
-        if !within(self.lower_fence.offset, self.lower_fence.len)
-            || !within(self.upper_fence.offset, self.upper_fence.len)
-        {
+        let fence = |f: Fence| fence_extent(f.offset as usize, f.len as usize, PAGE_SIZE).is_some();
+        if !fence(self.lower_fence) || !fence(self.upper_fence) {
             return false;
         }
-        if self.prefix_len as usize != shared_len(self.lower_fence(), self.upper_fence()) {
+        if self.prefix_len as usize != fences_share(self.lower_fence(), self.upper_fence()) {
             return false;
         }
         let leaf = match self.kind {
             k if k == PageKind::Inner as u8 => false,
             k if k == PageKind::Leaf as u8 => true,
             k if k == PageKind::Value as u8 => {
-                if self.lower_fence.len != 0
-                    || self.upper_fence.len != 0
+                if self.lower_fence != Fence::UNBOUNDED
+                    || self.upper_fence != Fence::UNBOUNDED
                     || self.prefix_len != 0
                     || self.upper != 0
                     || self.right != 0
@@ -474,8 +492,8 @@ impl Node {
             }
             k if k == PageKind::Blob as u8 => {
                 return count == 0
-                    && self.lower_fence.len == 0
-                    && self.upper_fence.len == 0
+                    && self.lower_fence == Fence::UNBOUNDED
+                    && self.upper_fence == Fence::UNBOUNDED
                     && self.prefix_len == 0
                     && self.upper != 0
                     && data_offset == HEADER_BYTES
@@ -542,27 +560,28 @@ impl Node {
             let o = offset as usize;
             o >= HEADER_BYTES && o + len as usize <= PAGE_SIZE
         };
-        if !within(lower_offset, lower_len) || !within(upper_offset, upper_len) {
+        let fence = |offset: u16, len: u16| -> Option<Option<&[u8]>> {
+            let extent = fence_extent(offset as usize, len as usize, PAGE_SIZE)?;
+            Some(extent.map(|(at, len)| &bytes[at..at + len]))
+        };
+        let lower = fence(lower_offset, lower_len)?;
+        let upper_fence = fence(upper_offset, upper_len)?;
+        if prefix_len as usize != fences_share(lower, upper_fence) {
             return None;
         }
-        let lower = &bytes[lower_offset as usize..lower_offset as usize + lower_len as usize];
-        let upper_fence = &bytes[upper_offset as usize..upper_offset as usize + upper_len as usize];
-        if prefix_len as usize != shared_len(lower, upper_fence) {
-            return None;
-        }
+        let unbounded = lower.is_none() && upper_fence.is_none();
         let leaf = match kind {
             k if k == PageKind::Inner as u8 => false,
             k if k == PageKind::Leaf as u8 => true,
             k if k == PageKind::Value as u8 => {
-                if lower_len != 0 || upper_len != 0 || prefix_len != 0 || upper != 0 || right != 0 {
+                if !unbounded || prefix_len != 0 || upper != 0 || right != 0 {
                     return None;
                 }
                 false
             }
             k if k == PageKind::Blob as u8 => {
                 let ok = count == 0
-                    && lower_len == 0
-                    && upper_len == 0
+                    && unbounded
                     && prefix_len == 0
                     && upper != 0
                     && data_offset == HEADER_BYTES
@@ -607,8 +626,11 @@ impl Node {
         let slots_end = HEADER_BYTES + self.len() * SLOT_BYTES;
         (self.data_offset as usize).saturating_sub(slots_end)
     }
-    fn fence_bytes(&self, f: Fence) -> &[u8] {
-        &self.data[Self::rel(f.offset)..Self::rel(f.offset) + f.len as usize]
+    fn fence(&self, f: Fence) -> Option<&[u8]> {
+        let Some(extent) = fence_extent(f.offset as usize, f.len as usize, PAGE_SIZE) else {
+            panic!("a fence outside the page: {f:?}");
+        };
+        extent.map(|(at, len)| &self.data[at - HEADER_BYTES..at - HEADER_BYTES + len])
     }
     pub(crate) fn rel(offset: u16) -> usize {
         offset as usize - HEADER_BYTES
@@ -669,6 +691,9 @@ impl Node {
     #[must_use]
     pub fn replaces_in_place(old: (u16, usize), flags: u16, len: usize) -> bool {
         old.0 == flags && old.1 == len
+    }
+    fn store_fence(&mut self, fence: Option<&[u8]>) -> Fence {
+        fence.map_or(Fence::UNBOUNDED, |key| self.store(key))
     }
     fn store(&mut self, bytes: &[u8]) -> Fence {
         let len = bytes.len() as u16;

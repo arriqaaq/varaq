@@ -277,7 +277,7 @@ impl Tree {
     }
     fn rooted(tree: Self) -> Result<Self, Error> {
         let root =
-            tree.allocate_maybe_logged(&Node::new(PageKind::Leaf, b"", b""), false)?.release();
+            tree.allocate_maybe_logged(&Node::new(PageKind::Leaf, None, None), false)?.release();
         tree.root
             .exclusive()
             .map_err(|_| Error::Livelocked { attempts: crate::latch::SPIN_BUDGET })?
@@ -292,7 +292,7 @@ impl Tree {
         let mut tree = Self::empty(capacity, store, cooling::DEFAULT_COOLING_PERCENT)?;
         tree.data_barrier = wal.data_barrier_for(&tree.store);
         tree.wal = Some(wal);
-        let root = tree.allocate_maybe_logged(&Node::new(PageKind::Leaf, b"", b""), true)?;
+        let root = tree.allocate_maybe_logged(&Node::new(PageKind::Leaf, None, None), true)?;
         tree.root
             .exclusive()
             .map_err(|_| Error::Livelocked { attempts: crate::latch::SPIN_BUDGET })?
