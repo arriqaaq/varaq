@@ -264,27 +264,18 @@ impl Key {
                 return Err(KeyError::FloatToCmpBigEndianNotSupported.into());
             }
             Key::Decimal(v) => {
-                // The sign, then the magnitude's integer part and its fraction in units of
-                // 10^-28, the finest scale a Decimal has, so that equal values encode alike
-                // whatever their scale. A negative value inverts its magnitude, so that the
-                // larger magnitude sorts first; zero counts as positive, whatever its sign.
-                let negative = v.is_sign_negative() && !v.is_zero();
-                let magnitude = v.abs();
-                let integer = magnitude.trunc();
-                let integer = integer.mantissa() / 10_i128.pow(integer.scale());
-                let fraction = magnitude.fract();
-                let fraction =
-                    fraction.mantissa() * 10_i128.pow(Decimal::MAX_SCALE - fraction.scale());
-                let [integer, fraction] = [integer, fraction].map(|part| {
-                    let part = part.unsigned_abs();
+                let sign = u8::from(v.is_sign_positive());
+                let convert = |v: Decimal| {
+                    let v = v.unpack();
+                    let v = i128::from(v.lo) + (i128::from(v.mid) << 32) + (i128::from(v.hi) << 64);
 
-                    if negative { !part } else { part }.to_be_bytes()
-                });
+                    if sign == 0 { -v } else { v }
+                };
 
-                [VALUE, u8::from(!negative)]
+                [VALUE, sign]
                     .into_iter()
-                    .chain(integer)
-                    .chain(fraction)
+                    .chain(convert(v.trunc()).to_be_bytes())
+                    .chain(convert(v.fract()).to_be_bytes())
                     .collect::<Vec<_>>()
             }
             Key::Str(v) => [VALUE]
@@ -722,29 +713,7 @@ mod tests {
         let n4 = dec("3.9").to_cmp_be_bytes();
         let n5 = dec("300.0").to_cmp_be_bytes();
         let n6 = dec("3000").to_cmp_be_bytes();
-        let n7 = dec("-0.5").to_cmp_be_bytes();
-        let n8 = dec("0.25").to_cmp_be_bytes();
-        let n9 = dec("0.5").to_cmp_be_bytes();
-        let n10 = dec("0.50").to_cmp_be_bytes();
-        let n11 = dec("1.01").to_cmp_be_bytes();
-        let n12 = dec("1.1").to_cmp_be_bytes();
-        let n13 = dec("-0").to_cmp_be_bytes();
-        let n14 = dec("-0.25").to_cmp_be_bytes();
-        let n15 = dec("-79228162514264337593543950335").to_cmp_be_bytes();
-        let n16 = dec("79228162514264337593543950335").to_cmp_be_bytes();
-        let n17 = dec("0.0000000000000000000000000001").to_cmp_be_bytes();
         assert_eq!(cmp(&n1, &n2), Ordering::Less);
-        assert_eq!(cmp(&n2, &n7), Ordering::Less);
-        assert_eq!(cmp(&n7, &n14), Ordering::Less);
-        assert_eq!(cmp(&n14, &n3), Ordering::Less);
-        assert_eq!(cmp(&n8, &n9), Ordering::Less);
-        assert_eq!(cmp(&n9, &n10), Ordering::Equal);
-        assert_eq!(cmp(&n11, &n12), Ordering::Less);
-        assert_eq!(cmp(&n13, &n3), Ordering::Equal);
-        assert_eq!(cmp(&n15, &n1), Ordering::Less);
-        assert_eq!(cmp(&n6, &n16), Ordering::Less);
-        assert_eq!(cmp(&n3, &n17), Ordering::Less);
-        assert_eq!(cmp(&n17, &n8), Ordering::Less);
         assert_eq!(cmp(&n3, &n2), Ordering::Greater);
         assert_eq!(cmp(&n1, &n6), Ordering::Less);
         assert_eq!(cmp(&n5, &n5), Ordering::Equal);

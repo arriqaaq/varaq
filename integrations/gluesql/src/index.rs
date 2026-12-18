@@ -60,7 +60,7 @@ fn column_names(schema: &Schema) -> Vec<String> {
 fn evaluate_index_value(expr: &ExprPlan, columns: &[String], row: &[Value]) -> Result<Vec<u8>> {
     let context = Some(RowContext::RefVecData { columns, values: row });
     let value: Value = evaluate_stateless(context, expr)?.try_into()?;
-    Ok(value.to_cmp_be_bytes()?)
+    keys::value_bytes(&value)
 }
 
 // Writing rows, with their index entries.
@@ -70,7 +70,7 @@ impl VaraqStorage<'_> {
         if indexes.is_empty() {
             let tx = self.writer()?;
             for (key, row) in rows {
-                let row_key = key.to_cmp_be_bytes()?;
+                let row_key = keys::key_bytes(&key)?;
                 tx.insert(&keys::row(entry.id, &row_key), &encode_row(&key, &row)?)?;
             }
             return Ok(());
@@ -79,7 +79,7 @@ impl VaraqStorage<'_> {
         let mut written: HashMap<Vec<u8>, Vec<Vec<u8>>> = HashMap::new();
         let mut writes = Vec::with_capacity(rows.len());
         for (key, row) in rows {
-            let row_key = key.to_cmp_be_bytes()?;
+            let row_key = keys::key_bytes(&key)?;
             let old = match written.remove(&row_key) {
                 Some(old) => old,
                 None => match self.fetch_row(entry.id, &key)? {
@@ -110,7 +110,7 @@ impl VaraqStorage<'_> {
         let indexes = Indexes::of(entry);
         let mut removals = Vec::with_capacity(keys.len());
         for key in keys {
-            let row_key = key.to_cmp_be_bytes()?;
+            let row_key = keys::key_bytes(&key)?;
             let index_keys = if indexes.is_empty() {
                 Vec::new()
             } else {
@@ -212,7 +212,7 @@ fn bounds(
     let Some((op, value)) = cmp_value else {
         return Ok((prefix.to_vec(), keys::after_prefix(prefix)));
     };
-    let value = value.to_cmp_be_bytes()?;
+    let value = keys::value_bytes(&value)?;
     let at = || keys::index_value(prefix, &value);
     let after = || keys::after_index_value(prefix, &value);
     Ok(match op {
@@ -312,8 +312,8 @@ mod tests {
         // An entry for 'ghost' that names row 7, which was never written.
         let storage = &mut glue.storage;
         let table = storage.table("item").unwrap().unwrap().id;
-        let row_key = gluesql_core::data::Key::I64(7).to_cmp_be_bytes().unwrap();
-        let value = Value::Str("ghost".to_owned()).to_cmp_be_bytes().unwrap();
+        let row_key = keys::key_bytes(&gluesql_core::data::Key::I64(7)).unwrap();
+        let value = keys::value_bytes(&Value::Str("ghost".to_owned())).unwrap();
         let entry = keys::index_entry(&keys::index(table, "item_name"), &value, &row_key);
         storage.begin(false).unwrap();
         storage.writer().unwrap().insert(&entry, &row_key).unwrap();

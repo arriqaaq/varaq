@@ -62,8 +62,10 @@ schema that has since changed.
 ## Layout
 
 Everything shares Varaq's one ordered keyspace, under a tag byte per kind of entry (`src/keys.rs`):
-schemas by table name; rows by table id and GlueSQL's order-preserving key bytes; index entries by
-table id, escaped index name, escaped indexed value and row key. A store on files is a directory:
+schemas by table name; rows by table id and order-preserving key bytes; index entries by table id,
+escaped index name, escaped indexed value and row key. The key bytes are GlueSQL's, except for a
+`DECIMAL`, which this storage encodes by value: GlueSQL 0.21's bytes for it collide (`1.1` and
+`1.01`) and do not sort by value. A store on files is a directory:
 Varaq's `catalog`, `log`, `data` and `versions` files, and a `lock` file that keeps out a second
 `Database`.
 
@@ -71,9 +73,9 @@ Varaq's `catalog`, `log`, `data` and `versions` files, and a `lock` file that ke
 
 These come from GlueSQL's executor and planner, not from this storage:
 
-- The vendored core changes four things, each described in [`vendor/README.md`](vendor/README.md):
+- The vendored core changes three things, each described in [`vendor/README.md`](vendor/README.md):
   `UPDATE` and `DELETE` read by primary key or index; an index bound is converted to the indexed
-  column's type; `DECIMAL` keys sort by value; and `DECIMAL = <number>` compares values.
+  column's type; and `DECIMAL = <number>` compares values.
 - A range read through an index from a value up (`>`, `>=`) also returns the rows whose column is
   `NULL`, since storages order `NULL` after every value. A scan does not. GlueSQL's suite expects
   this (`index/null.sql`), so the vendored core keeps it.

@@ -49,9 +49,9 @@ What changes for a user:
 - GlueSQL's own suites pass on the change: the core's unit tests, with new planner tests among
   them; the memory, shared-memory, SQLite and redb storages; and this crate's.
 
-## 2. Index bounds and `DECIMAL` keys compare by value
+## 2. Index bounds and `DECIMAL` equality compare by value
 
-[`gluesql-core-typed-keys.patch`](gluesql-core-typed-keys.patch). It fixes three bugs that
+[`gluesql-core-typed-keys.patch`](gluesql-core-typed-keys.patch). It fixes two bugs that
 CodeRabbit's review of [gluesql/gluesql#2115](https://github.com/gluesql/gluesql/pull/2115) found
 or that its tests exposed. They are GlueSQL's, so redb has them too.
 
@@ -63,14 +63,14 @@ or that its tests exposed. They are GlueSQL's, so redb has them too.
   Now the bound is converted as a primary key is. When it does not convert (`v = 5.5` on
   `INT32`, `u > -1` on `UINT8`), the whole index is read and each row compared as the `WHERE`
   clause would compare it. An index on an expression keeps the bound as it is, as before.
-- **`DECIMAL` keys sort by value** (`data/key.rs`). The key bytes held the integer part and the
-  fraction's digits without their scale, so `1.1` and `1.01` were one key (the second insert
-  failed as a duplicate), `0.25` sorted after `0.5`, and `-0.5` before `-1.5`. Now the fraction is
-  counted in units of 10^-28, the finest scale a `Decimal` has, and a negative value's magnitude
-  is inverted. `1.1` and `1.10` are one key, as `Decimal`'s own `Ord` says. Stores written with
-  the old bytes would need rewriting; no released store of this crate has any.
 - **`DECIMAL = <number>` compares values** (`executor/evaluate/evaluated/eq.rs`). It was false
   for every row, though `<` and `>` worked.
+
+A third bug is not patched here. `Key::to_cmp_be_bytes` writes a `DECIMAL`'s fraction without its
+scale, so `1.1` and `1.01` encode alike, `0.25` sorts after `0.5`, and `-0.5` before `-1.5`.
+Changing those bytes in the core would change what every storage that keeps them has stored, so
+this storage encodes `DECIMAL` keys itself instead (`../src/keys.rs`), and the core is left as
+GlueSQL has it.
 
 A range read through an index from a value up (`>`, `>=`) still returns the rows whose column is
 `NULL`: storages order `NULL` after every value, and GlueSQL's suite expects those rows
@@ -79,8 +79,9 @@ index. That is left for GlueSQL to decide.
 
 `../tests/typed_keys.rs` runs each query on an indexed table and on the same rows without
 indexes, for `INT32`, `UINT8`, `DATE`, `DECIMAL` and `TEXT` columns, and checks `DECIMAL`
-primary keys; three of its four tests fail on change 1 alone. The core's unit tests, with new
-ones for the key bytes and the comparison, and GlueSQL's suite on this crate pass.
+primary keys; two of its four tests fail on change 1 alone, and all four fail if this storage
+uses GlueSQL's bytes for `DECIMAL` keys. The core's unit tests, with a new one for the comparison,
+and GlueSQL's suite on this crate pass.
 
 ## Updating
 

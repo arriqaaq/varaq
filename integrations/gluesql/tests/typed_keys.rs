@@ -1,7 +1,7 @@
-//! An index lookup compares its bound as the WHERE clause it came from does, and Decimal keys sort
-//! by value: two changes to the vendored GlueSQL core (vendor/README.md). Each query here runs on
-//! an indexed table and on the same rows in a table without indexes, which GlueSQL reads in full,
-//! and the two must agree.
+//! An index lookup compares its bound as the WHERE clause it came from does (a change to the
+//! vendored GlueSQL core, vendor/README.md), and Decimal keys sort by value (this storage's own
+//! encoding, src/keys.rs). Each query here runs on an indexed table and on the same rows in a
+//! table without indexes, which GlueSQL reads in full, and the two must agree.
 
 use {
     gluesql_core::prelude::{Glue, Payload},
