@@ -351,8 +351,10 @@ fn copy_entry(
     at: usize,
     out: &mut (impl ValueSink + ?Sized),
 ) -> crate::Optimistic<usize> {
-    let (_, _, len, _, _) = node.slot(at)?;
-    node.payload_at(at, out.sized(len))
+    node.payload_sized(at, |len| {
+        let out = out;
+        out.sized(len)
+    })
 }
 pub(crate) enum Value {
     Read(usize),

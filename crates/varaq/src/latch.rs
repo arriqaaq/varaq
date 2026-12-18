@@ -39,6 +39,7 @@ pub(crate) fn give_back() {
     spin();
     std::thread::yield_now();
 }
+#[repr(C)]
 pub struct HybridLatch<T: AnyBits, const W: usize> {
     version: AtomicU64,
     words: [AtomicU64; W],
@@ -178,9 +179,7 @@ impl<T: AnyBits, const W: usize> HybridLatch<T, W> {
     }
     #[must_use]
     pub fn unchanged_since(&self, version: u64) -> bool {
-        fence(Ordering::Acquire);
-        let word = self.load();
-        !exclusive_in(word) && word & VERSION == version
+        unchanged(&self.version, version)
     }
     #[must_use]
     pub fn version(&self) -> u64 {
@@ -196,7 +195,7 @@ impl<T: AnyBits, const W: usize> HybridLatch<T, W> {
         }
         out
     }
-    fn pair_at(&self, at: usize) -> Option<(u64, u64)> {
+    pub(crate) fn pair_at(&self, at: usize) -> Option<(u64, u64)> {
         let first = at / 8;
         if first + 1 >= W {
             return None;
@@ -206,13 +205,17 @@ impl<T: AnyBits, const W: usize> HybridLatch<T, W> {
             self.words[first + 1].load(Ordering::Acquire),
         ))
     }
-    fn word(&self, w: usize) -> Option<u64> {
+    pub(crate) fn word(&self, w: usize) -> Option<u64> {
         if w >= W {
             return None;
         }
         Some(self.words[w].load(Ordering::Acquire))
     }
-    fn peek_fixed<const N: usize>(&self, at: usize) -> Option<[u8; N]> {
+    #[inline]
+    pub(crate) fn word_or_zero(&self, w: usize) -> u64 {
+        self.words.get(w).map_or(0, |word| word.load(Ordering::Acquire))
+    }
+    pub(crate) fn peek_fixed<const N: usize>(&self, at: usize) -> Option<[u8; N]> {
         let end = at.checked_add(N)?;
         if end > W * 8 {
             return None;
@@ -230,7 +233,7 @@ impl<T: AnyBits, const W: usize> HybridLatch<T, W> {
         }
         Some(out)
     }
-    fn peek_words(&self, at: usize, out: &mut [u8]) -> bool {
+    pub(crate) fn peek_words(&self, at: usize, out: &mut [u8]) -> bool {
         match at.checked_add(out.len()) {
             Some(e) if e <= W * 8 => {}
             _ => return false,
@@ -365,6 +368,25 @@ impl<T: AnyBits, const W: usize> HybridLatch<T, W> {
 }
 const SHORT: usize = 16;
 #[inline]
+fn unchanged(word: &AtomicU64, version: u64) -> bool {
+    fence(Ordering::Acquire);
+    let word = word.load(Ordering::Acquire);
+    !exclusive_in(word) && word & VERSION == version
+}
+#[derive(Clone, Copy)]
+pub(crate) struct Stamp<'a> {
+    word: &'a AtomicU64,
+    version: u64,
+}
+impl Stamp<'_> {
+    pub(crate) fn recheck(self) -> Optimistic<()> {
+        if unchanged(self.word, self.version) { Ok(()) } else { Err(Unwind) }
+    }
+    pub(crate) const fn sampled(self) -> u64 {
+        self.version
+    }
+}
+#[inline]
 pub(crate) fn copy_bytes(out: &mut [u8], from: &[u8]) {
     debug_assert_eq!(out.len(), from.len(), "copy_bytes copies like for like");
     let n = out.len().min(from.len());
@@ -421,6 +443,27 @@ impl<T: AnyBits, const W: usize> Clone for OptimisticGuard<'_, T, W> {
     }
 }
 impl<'a, T: AnyBits, const W: usize> OptimisticGuard<'a, T, W> {
+    pub(crate) const fn latch(&self) -> &'a HybridLatch<T, W> {
+        self.latch
+    }
+    pub(crate) const fn stamp(&self) -> Stamp<'a> {
+        Stamp { word: &self.latch.version, version: self.version }
+    }
+    #[must_use]
+    pub fn words_into(&self, from: usize, to: usize, into: &mut [u8]) -> bool {
+        let (Some(words), Some(start), Some(end)) =
+            (self.latch.words.get(from..to), from.checked_mul(8), to.checked_mul(8))
+        else {
+            return false;
+        };
+        let Some(out) = into.get_mut(start..end) else {
+            return false;
+        };
+        for (out, word) in out.as_chunks_mut::<8>().0.iter_mut().zip(words) {
+            *out = word.load(Ordering::Relaxed).to_le_bytes();
+        }
+        true
+    }
     pub fn recheck(&self) -> Optimistic<()> {
         if self.latch.unchanged_since(self.version) { Ok(()) } else { Err(Unwind) }
     }
@@ -505,7 +548,10 @@ impl Drop for Waiting<'_> {
 pub struct SharedGuard<'a, T: AnyBits, const W: usize> {
     latch: &'a HybridLatch<T, W>,
 }
-impl<T: AnyBits, const W: usize> SharedGuard<'_, T, W> {
+impl<'a, T: AnyBits, const W: usize> SharedGuard<'a, T, W> {
+    pub(crate) const fn latch(&self) -> &'a HybridLatch<T, W> {
+        self.latch
+    }
     pub fn word_at(&self, w: usize) -> Optimistic<u64> {
         self.latch.word(w).ok_or(Unwind)
     }
@@ -532,7 +578,10 @@ pub struct ExclusiveGuard<'a, T: AnyBits, const W: usize> {
     latch: &'a HybridLatch<T, W>,
     taken_unwinding: bool,
 }
-impl<T: AnyBits, const W: usize> ExclusiveGuard<'_, T, W> {
+impl<'a, T: AnyBits, const W: usize> ExclusiveGuard<'a, T, W> {
+    pub(crate) const fn latch(&self) -> &'a HybridLatch<T, W> {
+        self.latch
+    }
     #[must_use]
     pub fn get(&self) -> T {
         from_words::<T, W>(&self.latch.load_words_held())

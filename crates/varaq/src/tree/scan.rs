@@ -22,6 +22,8 @@ pub struct Batch {
     local: bool,
     leaf: Option<Box<Node>>,
     first: usize,
+    page: LineBuf<u8>,
+    snap: Option<(usize, usize)>,
 }
 const LOCAL_INLINE: u8 = 0;
 const LOCAL_SEPARATED: u8 = 1;
@@ -70,6 +72,7 @@ impl Batch {
         self.absent = None;
         self.width = width;
         self.budget = width;
+        self.snap = None;
     }
     #[inline]
     fn clear(&mut self) {
@@ -78,6 +81,7 @@ impl Batch {
         self.skipped = 0;
         self.absent = None;
         self.budget = self.width;
+        self.snap = None;
     }
     #[inline]
     fn widen(&mut self) {
@@ -231,6 +235,10 @@ impl Tree {
             skip -= batch.skipped;
             if batch.local {
                 if Self::visit_leaf(batch, &mut visit)? == Step::Stop {
+                    return Ok(());
+                }
+            } else if batch.snap.is_some() {
+                if Self::visit_snapshot(batch, with_payload, &mut visit)? == Step::Stop {
                     return Ok(());
                 }
             } else {
@@ -408,7 +416,29 @@ impl Tree {
         if at < n {
             leaf.prefix_into(&mut batch.prefix)?;
         }
-        let end = if batch.local {
+        let snapshot = !batch.local && at < n && {
+            use crate::node::{SLOT_BYTES, offsets};
+            const { assert!(offsets::DATA_OFFSET == 8) };
+            #[allow(clippy::cast_possible_truncation)]
+            let heap = (guard.word_at(1)? & 0xFFFF) as usize;
+            let (slots_from, slots_to) =
+                (offsets::DATA + at * SLOT_BYTES, offsets::DATA + n * SLOT_BYTES);
+            if batch.page.len() < crate::PAGE_SIZE {
+                batch.page.extend_unfilled(crate::PAGE_SIZE);
+            }
+            let page = batch.page.as_mut_slice();
+            if !guard.words_into(slots_from / 8, slots_to.div_ceil(8), page)
+                || !guard.words_into(heap / 8, super::NODE_WORDS, page)
+            {
+                guard.recheck()?;
+                return Err(Stop::Refuse(Error::Corrupt));
+            }
+            rows_in_copy(batch.page.as_slice(), (at, n), heap, with_payload)
+        };
+        let end = if snapshot {
+            batch.snap = Some((at, n));
+            n
+        } else if batch.local {
             let copy =
                 batch.leaf.get_or_insert_with(|| Box::new(Node::new(PageKind::Leaf, b"", b"")));
             **copy = guard.read()?;
@@ -420,7 +450,7 @@ impl Tree {
             n
         };
         (batch.next, batch.entries) = (end, n);
-        let copy_to = if batch.local { at } else { end };
+        let copy_to = if batch.local || snapshot { at } else { end };
         leaf.slots_into(at, copy_to, &mut batch.slots)?;
         for i in at..copy_to {
             let ends = leaf.entry_into(
@@ -625,6 +655,45 @@ impl super::value::ValueSink for Room<'_> {
     }
 }
 impl Tree {
+    fn visit_snapshot<F>(
+        batch: &mut Batch,
+        with_payload: bool,
+        visit: &mut F,
+    ) -> Result<Step, Error>
+    where
+        F: FnMut(&[u8], &[u8]) -> Step,
+    {
+        use crate::node::slot_layout::{KEY_LEN, OFFSET, PAYLOAD_LEN};
+        use crate::node::{SLOT_BYTES, offsets};
+        const { assert!(OFFSET.0 == 0 && KEY_LEN.0 == 2 && PAYLOAD_LEN.0 == 4) };
+        let Batch { page, snap, prefix, bytes: key, .. } = batch;
+        let Some((from, to)) = snap.take() else { return Ok(Step::Continue) };
+        let page = page.as_slice();
+        key.clear();
+        key.extend_from_slice(prefix.as_slice());
+        let kept = key.len();
+        for i in from..to {
+            let slot = offsets::DATA + i * SLOT_BYTES;
+            let Some(&[o0, o1, k0, k1, p0, p1]) = page.get(slot..).and_then(<[u8]>::first_chunk)
+            else {
+                return Err(Error::Corrupt);
+            };
+            let at = usize::from(u16::from_le_bytes([o0, o1]));
+            let key_len = usize::from(u16::from_le_bytes([k0, k1]));
+            let payload_len = usize::from(u16::from_le_bytes([p0, p1]));
+            let Some(row) = page.get(at..at + key_len + payload_len) else {
+                return Err(Error::Corrupt);
+            };
+            let (suffix, payload) = row.split_at(key_len);
+            key.resize(kept);
+            key.extend_unfilled(kept + key_len);
+            copy_suffix(&mut key.as_mut_slice()[kept..], suffix);
+            if visit(key.as_slice(), if with_payload { payload } else { &[] }) == Step::Stop {
+                return Ok(Step::Stop);
+            }
+        }
+        Ok(Step::Continue)
+    }
     fn visit_leaf<F>(batch: &mut Batch, visit: &mut F) -> Result<Step, Error>
     where
         F: FnMut(&[u8], &[u8]) -> Step,
@@ -685,6 +754,33 @@ impl Drop for Tally<'_> {
     }
 }
 type LeafGuard<'t> = crate::OptimisticGuard<'t, Node, { super::NODE_WORDS }>;
+#[inline]
+fn copy_suffix(out: &mut [u8], from: &[u8]) {
+    if (16..=32).contains(&from.len()) && out.len() == from.len() {
+        if let (Some(o), Some(f)) = (out.first_chunk_mut::<16>(), from.first_chunk::<16>()) {
+            *o = *f;
+        }
+        if let (Some(o), Some(f)) = (out.last_chunk_mut::<16>(), from.last_chunk::<16>()) {
+            *o = *f;
+        }
+        return;
+    }
+    crate::latch::copy_bytes(out, from);
+}
+fn rows_in_copy(page: &[u8], (from, to): (usize, usize), heap: usize, with_payload: bool) -> bool {
+    use crate::node::{
+        SLOT_BYTES, flags, offsets,
+        slot_layout::{FLAGS, OFFSET},
+    };
+    const { assert!(OFFSET.0 == 0 && FLAGS.0 == 6) };
+    (from..to).all(|i| {
+        let at = offsets::DATA + i * SLOT_BYTES;
+        page.get(at..).and_then(<[u8]>::first_chunk).is_some_and(|&[o0, o1, _, _, _, _, f0, f1]| {
+            usize::from(u16::from_le_bytes([o0, o1])) >= heap
+                && !(with_payload && u16::from_le_bytes([f0, f1]) & flags::OUT_OF_LINE != 0)
+        })
+    })
+}
 fn resume_at_absent(next: &mut LineBuf<u8>, batch: &Batch) {
     next.clear();
     next.extend_from_slice(batch.absent_key());

@@ -429,7 +429,7 @@ impl Tree {
             slot.frame.modified(1);
         }
         self.translation
-            .insert(page, index)
+            .insert(page, index, &self.pool)
             .map_err(|_| Error::Livelocked { attempts: crate::latch::SPIN_BUDGET })?;
         Ok(Fresh {
             child: ChildRef::evicted(page),
@@ -499,35 +499,66 @@ impl Tree {
         }
     }
     fn predict(&self, page: PageId) -> Optimistic<Option<(&PageLatch, u32, crate::frame::Sample)>> {
-        let hash = crate::bufmgr::translate::mix(page.get());
-        #[allow(clippy::cast_possible_truncation)]
-        let predicted = crate::bufmgr::translate::preferred_frame_of(hash, self.pool.len() as u32);
-        let guess = self.pool.slot(predicted).ok_or(Unwind)?;
-        let sampled = guess.frame.sample();
-        let Some(found) = self.lookup_noted(page, hash)? else {
+        let Some((slot, frame, sample)) = self.predict_frame(page)? else {
             return Ok(None);
         };
-        if found == predicted
-            && sampled.state().is_readable()
-            && guess.frame.page_id() == Some(page)
-            && guess.frame.recheck(sampled)
-        {
-            self.warm_if_cooling(&guess.frame, sampled)?;
-            return Ok(Some((&guess.page, predicted, sampled)));
+        if !slot.frame.recheck(sample) {
+            return Err(Unwind);
+        }
+        self.warm_if_cooling(&slot.frame, sample)?;
+        Ok(Some((&slot.page, frame, sample)))
+    }
+    fn predict_frame(
+        &self,
+        page: PageId,
+    ) -> Optimistic<Option<(&crate::bufmgr::pool::Slot, u32, crate::frame::Sample)>> {
+        #[allow(clippy::cast_possible_truncation)]
+        let predicted = crate::bufmgr::preferred_frame(page, self.pool.len() as u32);
+        let guess = self.pool.slot(predicted).ok_or(Unwind)?;
+        let sampled = guess.frame.sample();
+        if Self::named_for(sampled, &guess.frame, page) {
+            return Ok(Some((guess, predicted, sampled)));
+        }
+        let Some(found) = self.lookup_noted(page)? else {
+            return Ok(None);
+        };
+        if found == predicted && sampled.state().is_readable() && guess.frame.names(page) {
+            return Ok(Some((guess, predicted, sampled)));
         }
         let slot = self.pool.slot(found).ok_or(Unwind)?;
         let seen = slot.frame.sample();
-        if !seen.state().is_readable()
-            || slot.frame.page_id() != Some(page)
-            || !slot.frame.recheck(seen)
-        {
+        if !seen.state().is_readable() || !slot.frame.names(page) {
             return Err(Unwind);
         }
-        if self.lookup_noted(page, hash)? != Some(found) {
+        if !Self::named_for(seen, &slot.frame, page) && self.lookup_noted(page)? != Some(found) {
             return Err(Unwind);
         }
-        self.warm_if_cooling(&slot.frame, seen)?;
-        Ok(Some((&slot.page, found, seen)))
+        Ok(Some((slot, found, seen)))
+    }
+    fn named_for(
+        sample: crate::frame::Sample,
+        frame: &crate::frame::BufferFrame,
+        page: PageId,
+    ) -> bool {
+        sample.named() && sample.state().is_readable() && frame.names(page)
+    }
+    fn predict_latched<'t>(
+        &'t self,
+        page: PageId,
+        trail: &mut impl Trail<'t>,
+    ) -> Optimistic<Option<(Resolved<'t>, crate::OptimisticGuard<'t, Node, NODE_WORDS>)>> {
+        let Some((slot, frame, sample)) = self.predict_frame(page)? else {
+            return Ok(None);
+        };
+        let guard = slot.page.optimistic().inspect_err(|_| {
+            trail.refused(&slot.page);
+            Self::refused_by(&slot.page);
+        })?;
+        if !slot.frame.recheck(sample) {
+            return Err(Unwind);
+        }
+        self.warm_if_cooling(&slot.frame, sample)?;
+        Ok(Some((Resolved { latch: &slot.page, page, frame, sample }, guard)))
     }
     fn warm_if_cooling(
         &self,
@@ -564,7 +595,11 @@ impl Tree {
                 && slot.frame.state().is_readable()
                 && slot.frame.page_id() == Some(page)
         };
-        match self.translation.insert_if(page, index, still, holds).map_err(|_| Error::Corrupt)? {
+        match self
+            .translation
+            .insert_if(page, index, still, holds, &self.pool)
+            .map_err(|_| Error::Corrupt)?
+        {
             crate::bufmgr::translate::Recorded::Yes => Ok(index),
             crate::bufmgr::translate::Recorded::Gone => {
                 Err(Error::FaultFailed { page, why: crate::bufmgr::fault::Why::Unnamed })
@@ -662,7 +697,7 @@ impl Tree {
             }
             return;
         }
-        if self.translation.insert(page, preferred).is_err() {
+        if self.translation.insert(page, preferred, &self.pool).is_err() {
             return;
         }
         self.pool.note_move(from, preferred);
@@ -707,7 +742,7 @@ impl Tree {
             }
             return false;
         }
-        if self.translation.insert(victim, fresh).is_err() {
+        if self.translation.insert(victim, fresh, &self.pool).is_err() {
             return false;
         }
         self.pool.note_move(frame, fresh);
@@ -785,12 +820,12 @@ impl Tree {
             };
         }
         let leaf = NodeRef::new(&leaf_guard);
-        let (at, hit) = leaf.lower_bound(key)?;
-        if !hit {
+        let (at, _, _, hit) = leaf.lower_bound_slot(key)?;
+        let Some(slot) = hit else {
             leaf_guard.recheck()?;
             return Ok(None);
-        }
-        let flags = leaf.slot(at)?.4;
+        };
+        let flags = slot.4;
         if !stored && flags & crate::node::flags::BLOB != 0 {
             let Some((reference, kept)) = value::Blob::read(&leaf, at)? else {
                 return Err(Stop::Retry);
@@ -805,6 +840,12 @@ impl Tree {
             .flatten()
         {
             Some(len) => len,
+            None if flags & crate::node::flags::OUT_OF_LINE == 0 => {
+                leaf.payload_decoded(slot, |len| {
+                    let out = out;
+                    out.sized(len)
+                })?
+            }
             None => self.entry_value_into(&leaf, &leaf_guard, leaf_frame, (at, flags), key, out)?,
         };
         leaf_guard.recheck()?;
@@ -902,7 +943,8 @@ impl Tree {
             }
         }
     }
-    fn lookup_noted(&self, page: PageId, hash: u64) -> Optimistic<Option<u32>> {
+    fn lookup_noted(&self, page: PageId) -> Optimistic<Option<u32>> {
+        let hash = crate::bufmgr::translate::mix(page.get());
         self.translation
             .lookup_hashed(page, hash)
             .inspect_err(|_| Self::refused_by(self.translation.bucket_latch(hash)))
@@ -1153,37 +1195,29 @@ impl Tree {
             Self::refused_by(&self.root);
         })?;
         let mut child = root_guard.read()?;
-        root_guard.recheck()?;
         let mut above: Option<(crate::OptimisticGuard<'_, Node, NODE_WORDS>, u32)> = None;
         let mut via = 0_usize;
-        let still_routed =
-            |above: &Option<(crate::OptimisticGuard<'_, Node, NODE_WORDS>, u32)>| match above {
-                Some((parent, _)) => parent.recheck(),
-                None => root_guard.recheck(),
-            };
+        let mut routed_by = root_guard.stamp();
+        let mut just_read = false;
         loop {
-            let resolved = {
+            let (resolved, guard) = {
                 let page = child.page_id().ok_or(Unwind)?;
-                let Some((latch, frame, sample)) = self.predict(page)? else {
-                    still_routed(&above)?;
+                let Some(found) = self.predict_latched(page, trail)? else {
+                    routed_by.recheck()?;
                     let route = match &above {
-                        Some((parent, frame)) => {
-                            Route::Parent { frame: *frame, version: parent.sampled() }
+                        Some((_, frame)) => {
+                            Route::Parent { frame: *frame, version: routed_by.sampled() }
                         }
-                        None => Route::Root { version: root_guard.sampled() },
+                        None => Route::Root { version: routed_by.sampled() },
                     };
                     self.fault_predictive(page, route)?;
+                    just_read = true;
                     continue;
                 };
-                Resolved { latch, page, frame, sample }
+                found
             };
             let (latch, here, here_frame) = (resolved.latch, resolved.page, resolved.frame);
-            let guard = latch.optimistic().inspect_err(|_| {
-                trail.refused(latch);
-                Self::refused_by(latch);
-            })?;
-            self.confirm(&resolved)?;
-            still_routed(&above)?;
+            routed_by.recheck()?;
             if let Some((_, parent_frame)) = &above {
                 self.note_parent(*parent_frame, here_frame, via);
             }
@@ -1207,14 +1241,16 @@ impl Tree {
                 guard.recheck()?;
                 return Err(Stop::Refuse(Error::Corrupt));
             }
-            if !node.covers(key)? {
+            if just_read && !node.covers(key)? {
                 guard.recheck()?;
                 return Err(Stop::Misrouted);
             }
+            just_read = false;
             let (next, slot) = Self::child_of(&node, key)?;
             guard.recheck()?;
             trail.pass(Level { child, resolved, guard: guard.clone() });
             self.maybe_promote(here, here_frame);
+            routed_by = guard.stamp();
             above = Some((guard, here_frame));
             via = slot;
             child = next;
@@ -1524,21 +1560,17 @@ impl Tree {
         let Ok(at) = u32::try_from(at) else { return };
         cs.frame.parent.record(pf, at, ps.frame.version());
     }
+    #[inline(always)]
+    #[allow(clippy::inline_always)]
     fn child_of<const N: usize>(
         node: &NodeRef<'_, '_, N>,
         key: &[u8],
     ) -> Optimistic<(ChildRef, usize)> {
-        let (at, _) = node.lower_bound(key)?;
-        let n = node.len()?;
+        let (at, _, n) = node.lower_bound_counted(key)?;
         if at >= n {
             return Ok((ChildRef::from_raw(node.upper()?), n));
         }
-        let mut raw = [0_u8; 8];
-        let len = node.payload_at(at, &mut raw)?;
-        if len != 8 {
-            return Err(Unwind);
-        }
-        Ok((ChildRef::from_raw(u64::from_le_bytes(raw)), at))
+        Ok((ChildRef::from_raw(node.child_at(at)?), at))
     }
 }
 #[derive(Debug, Clone, Copy)]
@@ -1879,7 +1911,7 @@ impl Children for Tree {
         self.translation.lookup(page)
     }
     fn forget(&self, page: PageId, frame: u32) {
-        let _ = self.translation.remove_named(page, frame);
+        let _ = self.translation.remove_named(page, frame, &self.pool);
     }
     fn child_at(&self, frame: u32, slot: u32) -> Optimistic<Option<ChildRef>> {
         let s = self.pool.slot(frame).ok_or(Unwind)?;

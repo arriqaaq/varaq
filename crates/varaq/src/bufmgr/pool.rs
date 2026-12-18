@@ -12,7 +12,7 @@ const MAX_TRACKED_PAGES: usize = 4 * 1024 * 1024;
 const NODE_WORDS: usize = PAGE_SIZE / 8;
 pub type PageLatch = HybridLatch<Node, NODE_WORDS>;
 pub type PageGuard<'a> = crate::latch::ExclusiveGuard<'a, Node, NODE_WORDS>;
-#[repr(align(64))]
+#[repr(C, align(64))]
 pub struct Slot {
     pub frame: BufferFrame,
     pub page: PageLatch,
@@ -115,6 +115,18 @@ impl Drop for Slots {
                 core::ptr::drop_in_place(core::ptr::slice_from_raw_parts_mut(self.base, self.len));
                 std::alloc::dealloc(self.base.cast::<u8>(), self.layout);
             }
+        }
+    }
+}
+impl crate::bufmgr::translate::Names for Pool {
+    fn named(&self, frame: u32, page: PageId) {
+        if let Some(slot) = self.slot(frame) {
+            slot.frame.set_named(page);
+        }
+    }
+    fn unnamed(&self, frame: u32, page: PageId) {
+        if let Some(slot) = self.slot(frame) {
+            slot.frame.clear_named(page);
         }
     }
 }

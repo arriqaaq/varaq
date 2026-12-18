@@ -56,6 +56,10 @@ impl Sample {
     pub const fn version(self) -> u64 {
         self.0 >> STATE_BITS
     }
+    #[must_use]
+    pub const fn named(self) -> bool {
+        self.0 & NAMED != 0
+    }
 }
 impl ParentHint {
     pub fn record(&self, frame: u32, slot: u32, version: u64) {
@@ -89,7 +93,12 @@ const FIELD_STORE: Ordering = Ordering::Release;
 const FIELD_LOAD: Ordering = Ordering::Acquire;
 const STATE_BITS: u32 = 8;
 const STATE_MASK: u64 = (1 << STATE_BITS) - 1;
-const STATE_ONLY: u64 = STATE_MASK;
+const STATE_ONLY: u64 = 0b11;
+const NAMED: u64 = 1 << 7;
+const _: () = {
+    assert!(State::Cool as u64 <= STATE_ONLY && State::Loading as u64 <= STATE_ONLY);
+    assert!(NAMED & STATE_ONLY == 0 && NAMED <= STATE_MASK);
+};
 #[derive(Debug)]
 pub struct BufferFrame {
     word: AtomicU64,
@@ -139,6 +148,10 @@ impl BufferFrame {
     #[must_use]
     pub fn version(&self) -> u64 {
         self.sample().version()
+    }
+    #[must_use]
+    pub fn names(&self, page: PageId) -> bool {
+        self.pid.load(FIELD_LOAD) == page.get()
     }
     #[must_use]
     pub fn page_id(&self) -> Option<PageId> {
@@ -225,6 +238,43 @@ impl BufferFrame {
         self.parent.clear();
         Ok(())
     }
+    pub fn set_named(&self, page: PageId) {
+        let mut current = self.word.load(Ordering::Acquire);
+        loop {
+            let seen = Sample(current);
+            if seen.named() || !seen.state().is_readable() || !self.names(page) {
+                return;
+            }
+            match self.word.compare_exchange_weak(
+                current,
+                current | NAMED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return,
+                Err(actual) => current = actual,
+            }
+        }
+    }
+    pub fn clear_named(&self, page: PageId) {
+        let mut current = self.word.load(Ordering::Acquire);
+        loop {
+            let seen = Sample(current);
+            if !seen.named() || !self.names(page) {
+                return;
+            }
+            let next = ((seen.version() + 1) << STATE_BITS) | (current & STATE_ONLY);
+            match self.word.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return,
+                Err(actual) => current = actual,
+            }
+        }
+    }
     pub fn modified(&self, gsn: u64) {
         self.gsn.fetch_max(gsn, Ordering::Release);
     }
@@ -265,7 +315,7 @@ impl BufferFrame {
                 return Err(found);
             }
             let version = Sample(current).version() + u64::from(reissue == Reissue::Yes);
-            let next = (version << STATE_BITS) | (to as u64);
+            let next = (version << STATE_BITS) | (current & NAMED) | (to as u64);
             match self.word.compare_exchange_weak(
                 current,
                 next,
