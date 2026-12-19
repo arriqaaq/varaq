@@ -352,14 +352,11 @@ impl Tree {
         let pages = blob::pages_for(rest);
         let mut at = 0_usize;
         let mut index = 0_u64;
-        let mut missed = 0_u32;
-        let again = |missed: &mut u32| {
-            *missed += 1;
-            if *missed >= super::RETRY_BOUND {
-                return Err(Stop::Refuse(Error::Livelocked { attempts: super::RETRY_BOUND }));
-            }
-            if *missed > 1 {
-                self.yield_or_spin(*missed);
+        let mut refusals = super::Refusals::new();
+        let again = |refusals: &mut super::Refusals| -> Descent<()> {
+            refusals.retry().map_err(Stop::Refuse)?;
+            if refusals.run > 1 {
+                self.between_attempts(refusals).map_err(Stop::Refuse)?;
             }
             Ok(())
         };
@@ -367,7 +364,7 @@ impl Tree {
             let page = PageId::new(reference.first.saturating_add(index))
                 .map_err(|_| Stop::Refuse(Error::Corrupt))?;
             let Ok(found) = self.predict(page) else {
-                again(&mut missed)?;
+                again(&mut refusals)?;
                 continue;
             };
             let Some((latch, frame, sample)) = found else {
@@ -384,7 +381,7 @@ impl Tree {
                         continue;
                     }
                     OnMiss::Resample { key } => {
-                        again(&mut missed)?;
+                        again(&mut refusals)?;
                         let span = usize::try_from(pages - index).unwrap_or(usize::MAX);
                         self.fault_resampled(key, reference, page, span)?;
                         continue;
@@ -394,11 +391,11 @@ impl Tree {
             let resolved = Resolved { latch, page, frame, sample };
             let Ok(guard) = resolved.latch.optimistic() else {
                 Self::refused_by(resolved.latch);
-                again(&mut missed)?;
+                again(&mut refusals)?;
                 continue;
             };
             if self.confirm(&resolved).is_err() {
-                again(&mut missed)?;
+                again(&mut refusals)?;
                 continue;
             }
             let node = NodeRef::new(&guard);
@@ -426,10 +423,10 @@ impl Tree {
                 Ok((false, _)) | Err(_) => Err(crate::Unwind),
             };
             let Ok((more, held)) = more.and_then(|m| guard.recheck().map(|()| m)) else {
-                again(&mut missed)?;
+                again(&mut refusals)?;
                 continue;
             };
-            missed = 0;
+            refusals = super::Refusals::new();
             self.blobs.pages_read.add(1);
             if !more {
                 break;

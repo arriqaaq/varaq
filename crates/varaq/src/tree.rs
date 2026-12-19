@@ -172,25 +172,41 @@ pub(crate) struct Hold {
     latch: usize,
     version: u64,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RefusedBy {
+    Hold(Hold),
+    Abandoned,
+}
 thread_local! {
-    static REFUSED_BY : core::cell::Cell < Option < Hold >> = const {
+    static REFUSED_BY : core::cell::Cell < Option < RefusedBy >> = const {
     core::cell::Cell::new(None) };
 }
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Refusals {
     counted: u32,
     run: u32,
     last: Option<Hold>,
 }
 impl Refusals {
-    pub(crate) fn retry(&mut self) -> bool {
-        let hold = REFUSED_BY.take();
+    pub(crate) fn new() -> Self {
+        REFUSED_BY.set(None);
+        Self { counted: 0, run: 0, last: None }
+    }
+    pub(crate) fn retry(&mut self) -> Result<(), Error> {
+        let hold = match REFUSED_BY.take() {
+            Some(RefusedBy::Abandoned) => return Err(Error::Poisoned),
+            Some(RefusedBy::Hold(hold)) => Some(hold),
+            None => None,
+        };
         self.run = self.run.saturating_add(1);
         if hold.is_none() || hold != self.last {
             self.counted += 1;
         }
         self.last = hold;
-        self.counted >= RETRY_BOUND
+        if self.counted >= RETRY_BOUND {
+            return Err(Error::Livelocked { attempts: RETRY_BOUND });
+        }
+        Ok(())
     }
     pub(crate) fn other(&mut self) -> bool {
         REFUSED_BY.set(None);
@@ -922,14 +938,12 @@ impl Tree {
     }
     fn retrying<T>(&self, mut attempt: impl FnMut() -> Descent<T>) -> Result<T, Error> {
         let mut misrouted = 0u32;
-        let mut refusals = Refusals::default();
+        let mut refusals = Refusals::new();
         loop {
             match attempt() {
                 Ok(v) => return Ok(v),
                 Err(Stop::Retry) => {
-                    if refusals.retry() {
-                        return Err(Error::Livelocked { attempts: RETRY_BOUND });
-                    }
+                    refusals.retry()?;
                     self.between_attempts(&refusals)?;
                 }
                 Err(Stop::Misrouted) => {
@@ -954,16 +968,24 @@ impl Tree {
             .inspect_err(|_| Self::refused_by(self.translation.bucket_latch(hash)))
     }
     pub(crate) fn refused_by<T: crate::latch::AnyBits, const W: usize>(latch: &HybridLatch<T, W>) {
-        let hold = (latch.is_held() && !latch.is_abandoned())
-            .then(|| Hold { latch: core::ptr::from_ref(latch) as usize, version: latch.version() });
-        REFUSED_BY.set(hold);
+        let by = if latch.is_abandoned() {
+            Some(RefusedBy::Abandoned)
+        } else {
+            latch.is_held().then(|| {
+                RefusedBy::Hold(Hold {
+                    latch: core::ptr::from_ref(latch) as usize,
+                    version: latch.version(),
+                })
+            })
+        };
+        REFUSED_BY.set(by);
     }
     pub(crate) fn refused_by_writeback(&self, frame: u32) {
         let hold = self.pool.slot(frame).and_then(|s| {
             let version = s.frame.writeback_in_flight()?;
             Some(Hold { latch: core::ptr::from_ref(&s.frame) as usize, version })
         });
-        REFUSED_BY.set(hold);
+        REFUSED_BY.set(hold.map(RefusedBy::Hold));
     }
     fn between_attempts(&self, refusals: &Refusals) -> Result<(), Error> {
         self.refuse_if_poisoned()?;
