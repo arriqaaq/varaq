@@ -109,6 +109,7 @@ impl Tree {
         expect: Expect<'_>,
         undo: Option<super::TxnUndo<'_>>,
     ) -> Result<bool, Error> {
+        crate::node::admit_key(key.len())?;
         let staged = self.stage_blob(key, value)?;
         let done = self.insert_staged(key, value, expect, undo, staged);
         if let Some(staged) = staged

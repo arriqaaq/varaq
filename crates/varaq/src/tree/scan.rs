@@ -1,3 +1,4 @@
+use super::order::{Asc, Desc, Edge, Order};
 use super::{Announced, Descent, ReadMode, Stop, Tree};
 use crate::Error;
 use crate::child::ChildRef;
@@ -12,8 +13,7 @@ pub struct Batch {
     slots: LineBuf<u8>,
     fence: LineBuf<u8>,
     skipped: usize,
-    next: usize,
-    entries: usize,
+    rest: (usize, usize),
     absent: Option<Missing>,
     width: usize,
     budget: usize,
@@ -21,7 +21,7 @@ pub struct Batch {
     copy_most: usize,
     local: bool,
     leaf: Option<Box<Node>>,
-    first: usize,
+    span: (usize, usize),
     page: LineBuf<u8>,
     snap: Option<(usize, usize)>,
 }
@@ -39,6 +39,10 @@ struct ScanBuffers {
     batch: Batch,
     seek: LineBuf<u8>,
     next: LineBuf<u8>,
+}
+struct Seek<'b> {
+    key: &'b mut LineBuf<u8>,
+    edge: Edge,
 }
 std::thread_local! {
     static SCAN_BUFFERS : core::cell::Cell < ScanBuffers > =
@@ -67,8 +71,7 @@ impl Batch {
         self.prefix.clear();
         self.fence.clear();
         self.skipped = 0;
-        self.next = 0;
-        self.entries = 0;
+        self.rest = (0, 0);
         self.absent = None;
         self.width = width;
         self.budget = width;
@@ -123,13 +126,30 @@ impl Tree {
     where
         F: FnMut(&[u8], &[u8]) -> Step,
     {
-        self.walk(from, 0, true, usize::MAX, false, visit)
+        self.scan_ordered::<Asc, F>((from, Edge::Included), visit)
     }
-    pub fn scan_local<F>(&self, from: &[u8], most: usize, mut visit: F) -> Result<(), Error>
+    pub fn scan_ordered<O: Order, F>(&self, from: (&[u8], Edge), visit: F) -> Result<(), Error>
+    where
+        F: FnMut(&[u8], &[u8]) -> Step,
+    {
+        self.walk::<O, F>(from, 0, true, usize::MAX, false, visit)
+    }
+    pub fn scan_local<F>(&self, from: &[u8], most: usize, visit: F) -> Result<(), Error>
     where
         F: FnMut(&[u8], Local<'_>) -> Step,
     {
-        self.walk(from, 0, true, most, true, |key, payload| match payload.split_first() {
+        self.scan_local_ordered::<Asc, F>((from, Edge::Included), most, visit)
+    }
+    pub fn scan_local_ordered<O: Order, F>(
+        &self,
+        from: (&[u8], Edge),
+        most: usize,
+        mut visit: F,
+    ) -> Result<(), Error>
+    where
+        F: FnMut(&[u8], Local<'_>) -> Step,
+    {
+        self.walk::<O, _>(from, 0, true, most, true, |key, payload| match payload.split_first() {
             Some((&LOCAL_SEPARATED, kept)) => visit(key, Local::Separated(kept)),
             Some((_, bytes)) => visit(key, Local::Inline(bytes)),
             None => visit(key, Local::Inline(&[])),
@@ -139,7 +159,7 @@ impl Tree {
     where
         F: FnMut(&[u8], &[u8]) -> Step,
     {
-        self.walk(from, 0, true, len, false, |key, payload| {
+        self.walk::<Asc, _>((from, Edge::Included), 0, true, len, false, |key, payload| {
             visit(key, &payload[..payload.len().min(len)])
         })
     }
@@ -147,23 +167,61 @@ impl Tree {
     where
         F: FnMut(&[u8], &[u8]) -> Step,
     {
-        self.walk(from, skip, true, usize::MAX, false, visit)
+        self.walk::<Asc, F>((from, Edge::Included), skip, true, usize::MAX, false, visit)
     }
     pub fn scan_keys_skipping<F>(&self, from: &[u8], skip: usize, mut visit: F) -> Result<(), Error>
     where
         F: FnMut(&[u8]) -> Step,
     {
-        self.walk(from, skip, false, 0, false, |key, _| visit(key))
+        self.walk::<Asc, _>((from, Edge::Included), skip, false, 0, false, |key, _| visit(key))
     }
     pub fn scan_keys<F>(&self, from: &[u8], mut visit: F) -> Result<(), Error>
     where
         F: FnMut(&[u8]) -> Step,
     {
-        self.walk(from, 0, false, 0, false, |key, _| visit(key))
+        self.walk::<Asc, _>((from, Edge::Included), 0, false, 0, false, |key, _| visit(key))
     }
-    fn walk<F>(
+    pub fn scan_desc<F>(&self, upto: core::ops::Bound<&[u8]>, visit: F) -> Result<(), Error>
+    where
+        F: FnMut(&[u8], &[u8]) -> Step,
+    {
+        self.scan_ordered::<Desc, F>(Edge::of(upto), visit)
+    }
+    pub fn scan_keys_desc<F>(
         &self,
-        from: &[u8],
+        upto: core::ops::Bound<&[u8]>,
+        mut visit: F,
+    ) -> Result<(), Error>
+    where
+        F: FnMut(&[u8]) -> Step,
+    {
+        self.walk::<Desc, _>(Edge::of(upto), 0, false, 0, false, |key, _| visit(key))
+    }
+    pub fn scan_skipping_desc<F>(
+        &self,
+        upto: core::ops::Bound<&[u8]>,
+        skip: usize,
+        visit: F,
+    ) -> Result<(), Error>
+    where
+        F: FnMut(&[u8], &[u8]) -> Step,
+    {
+        self.walk::<Desc, F>(Edge::of(upto), skip, true, usize::MAX, false, visit)
+    }
+    pub fn scan_local_desc<F>(
+        &self,
+        upto: core::ops::Bound<&[u8]>,
+        most: usize,
+        visit: F,
+    ) -> Result<(), Error>
+    where
+        F: FnMut(&[u8], Local<'_>) -> Step,
+    {
+        self.scan_local_ordered::<Desc, F>(Edge::of(upto), most, visit)
+    }
+    fn walk<O: Order, F>(
+        &self,
+        (from, edge): (&[u8], Edge),
         mut skip: usize,
         with_payload: bool,
         most: usize,
@@ -176,7 +234,8 @@ impl Tree {
         self.refuse_if_poisoned()?;
         let mut lent = Lent::take();
         let ScanBuffers { batch, seek, next } = &mut lent.0;
-        let (batch, mut seek, mut next) = (batch, seek, next);
+        let mut seek = Seek { key: seek, edge };
+        let mut next = Seek { key: next, edge: Edge::Included };
         batch.restart(if with_payload && !local { 1 } else { usize::MAX });
         batch.most = most;
         batch.local = with_payload && local;
@@ -187,15 +246,19 @@ impl Tree {
             }
             (true, false) => usize::MAX,
         };
-        seek.clear();
-        seek.extend_from_slice(from);
-        next.clear();
+        seek.key.clear();
+        if edge != Edge::Unbounded {
+            seek.key.extend_from_slice(from);
+        }
+        next.key.clear();
         let mut leaves: u32 = 0;
         let mut hops = Tally(0, &self.scan_hops);
         let mut chunks = Tally(0, &self.scan_chunks);
         let mut refused = Tally(0, &self.scan_chunks_refused);
         let mut absent = Tally(0, &self.scan_absent);
         let mut absent_after_skip = Tally(0, &self.scan_absent_after_skip);
+        let mut crossings = Tally(0, &self.scan_desc_crossings);
+        let mut crossed_empty = Tally(0, &self.scan_desc_empty);
         let mut link: Option<u64> = None;
         let mut left: Option<(LeafGuard<'_>, u32)> = None;
         loop {
@@ -209,7 +272,7 @@ impl Tree {
                     }
                     match mode {
                         ReadMode::Optimistic => {
-                            self.read_leaf_via(l, seek.as_slice(), skip, with_payload, batch)
+                            self.read_leaf_via(l, seek.key.as_slice(), skip, with_payload, batch)
                         }
                         ReadMode::Held => Ok(None),
                     }
@@ -217,7 +280,7 @@ impl Tree {
                 None => None,
             };
             let hopped = hopped.filter(|_| left.as_ref().is_none_or(|(g, _)| g.recheck().is_ok()));
-            let (fence, right, guard, frame) = match hopped {
+            let (bounded, right, guard, frame) = match hopped {
                 Some(v) => {
                     hops.0 += 1;
                     v
@@ -227,14 +290,15 @@ impl Tree {
                     if tries > 1 {
                         batch.narrow();
                     }
-                    self.read_one_leaf(seek.as_slice(), skip, with_payload, batch, mode, announced)
+                    let seek = (seek.key.as_slice(), seek.edge);
+                    self.read_one_leaf::<O>(seek, skip, with_payload, batch, mode, announced)
                 })?,
             };
             left = Some((guard, frame));
-            link = (right != 0).then_some(right);
+            link = (O::HOPS && right != 0).then_some(right);
             skip -= batch.skipped;
             if batch.local {
-                if Self::visit_leaf(batch, &mut visit)? == Step::Stop {
+                if Self::visit_leaf::<O, F>(batch, &mut visit)? == Step::Stop {
                     return Ok(());
                 }
             } else if batch.snap.is_some() {
@@ -253,20 +317,24 @@ impl Tree {
             if let Some(missing) = batch.absent.take() {
                 absent.0 += 1;
                 absent_after_skip.0 += u64::from(batch.len() == 0 && batch.skipped > 0);
-                resume_at_absent(next, batch);
+                resume_at_absent(&mut next, batch);
                 let (held, frame) = left.as_ref().ok_or(Error::Corrupt)?;
-                if self.settle_missing(missing, (*frame, held), (batch, next), &mut visit)?
-                    == Step::Stop
+                if self.settle_missing::<O, F>(
+                    missing,
+                    (*frame, held),
+                    (batch, &mut next),
+                    &mut visit,
+                )? == Step::Stop
                 {
                     return Ok(());
                 }
-                (seek, next) = (next, seek);
+                core::mem::swap(&mut seek, &mut next);
                 (link, left) = (None, None);
                 continue;
             }
-            if batch.next < batch.entries {
+            if batch.rest.0 < batch.rest.1 {
                 let (held, frame) = left.as_ref().ok_or(Error::Corrupt)?;
-                match self.rest_of_leaf(held, with_payload, batch, next, &mut visit) {
+                match self.rest_of_leaf::<O, F>(held, with_payload, batch, &mut next, &mut visit) {
                     (Rest::Stopped, copied) => {
                         chunks.0 += copied;
                         return Ok(());
@@ -280,16 +348,16 @@ impl Tree {
                         chunks.0 += copied;
                         absent.0 += 1;
                         let missing = batch.absent.take().ok_or(Error::Corrupt)?;
-                        if self.settle_missing(
+                        if self.settle_missing::<O, F>(
                             missing,
                             (*frame, held),
-                            (batch, next),
+                            (batch, &mut next),
                             &mut visit,
                         )? == Step::Stop
                         {
                             return Ok(());
                         }
-                        (seek, next) = (next, seek);
+                        core::mem::swap(&mut seek, &mut next);
                         (link, left) = (None, None);
                         continue;
                     }
@@ -297,27 +365,29 @@ impl Tree {
                         chunks.0 += copied;
                         refused.0 += 1;
                         batch.narrow();
-                        (seek, next) = (next, seek);
+                        core::mem::swap(&mut seek, &mut next);
                         (link, left) = (None, None);
                         continue;
                     }
                 }
             }
-            if !fence {
+            let Some(edge) = O::beyond(batch.fence.as_slice(), bounded, next.key) else {
                 return Ok(());
+            };
+            next.edge = edge;
+            if !O::HOPS {
+                crossings.0 += 1;
+                crossed_empty.0 += u64::from(batch.fence.is_empty());
             }
-            next.clear();
-            next.extend_from_slice(batch.fence.as_slice());
-            next.push(0);
-            if next.as_slice() <= seek.as_slice() {
+            if !O::advanced((next.key.as_slice(), next.edge), (seek.key.as_slice(), seek.edge)) {
                 return Err(Error::Livelocked { attempts: leaves });
             }
-            (seek, next) = (next, seek);
+            core::mem::swap(&mut seek, &mut next);
         }
     }
-    fn read_one_leaf<'t>(
+    fn read_one_leaf<'t, O: Order>(
         &'t self,
-        seek: &[u8],
+        (seek, edge): (&[u8], Edge),
         skip: usize,
         with_payload: bool,
         batch: &mut Batch,
@@ -325,9 +395,10 @@ impl Tree {
         announced: &mut Announced<'t>,
     ) -> Descent<(bool, u64, LeafGuard<'t>, u32)> {
         batch.clear();
+        let target = O::target(seek, edge);
         let super::Leaf { latch, guard, frame, .. } = match mode {
-            ReadMode::Optimistic => self.descend(seek)?,
-            ReadMode::Held => self.descend_trailed(seek, announced)?,
+            ReadMode::Optimistic => self.descend(target)?,
+            ReadMode::Held => self.descend_trailed(target, announced)?,
         };
         let held = match mode {
             ReadMode::Optimistic => None,
@@ -337,50 +408,52 @@ impl Tree {
             })?),
         };
         let leaf = held.as_ref().map_or_else(|| NodeRef::new(&guard), NodeRef::shared);
-        let (at, _) = leaf.lower_bound(seek)?;
-        let n = leaf.len()?;
-        batch.skipped = skip.min(n.saturating_sub(at));
-        let at = at + batch.skipped;
-        if at < n {
+        let (lo, hi) = O::open(&leaf, seek, edge)?;
+        batch.skipped = skip.min(hi.saturating_sub(lo));
+        let owed = O::pass((lo, hi), batch.skipped);
+        if owed.0 < owed.1 {
             leaf.prefix_into(&mut batch.prefix)?;
         }
-        let end = if batch.local {
+        let taken = if batch.local {
             let copy =
                 batch.leaf.get_or_insert_with(|| Box::new(Node::new(PageKind::Leaf, None, None)));
             match &held {
                 Some(h) => **copy = h.get(),
                 None => **copy = guard.read()?,
             }
-            batch.first = at;
-            n
-        } else if at < n {
-            crate::calc::chunk_end(at, n, FIRST_CHUNK)
+            batch.span = owed;
+            batch.rest = (owed.1, owed.1);
+            (owed.0, owed.0)
+        } else if owed.0 < owed.1 {
+            let taken = O::chunk(owed, FIRST_CHUNK);
+            batch.rest = O::after_chunk(owed, taken);
+            taken
         } else {
-            n
+            batch.rest = (owed.1, owed.1);
+            (owed.0, owed.0)
         };
-        (batch.next, batch.entries) = (end, n);
-        let copy_to = if batch.local { at } else { end };
-        leaf.slots_into(at, copy_to, &mut batch.slots)?;
-        for i in at..copy_to {
+        leaf.slots_into(taken.0, taken.1, &mut batch.slots)?;
+        for k in 0..taken.1 - taken.0 {
+            let i = O::nth(taken, k);
             let ends = leaf.entry_into(
-                (batch.slots.as_slice(), i - at),
+                (batch.slots.as_slice(), i - taken.0),
                 batch.prefix.as_slice(),
                 &mut batch.bytes,
                 batch.copy_most,
             )?;
             let holding = held.is_some().then_some(&mut *announced);
             let Some(ends) = self.value_of(batch, ends, &guard, with_payload, holding)? else {
-                batch.next = i;
+                batch.rest = O::from_entry(owed, i);
                 break;
             };
             batch.ends.push(ends);
             if batch.budget == 0 {
-                batch.next = i + 1;
+                batch.rest = O::after(owed, i);
                 break;
             }
         }
-        let bounded = leaf.upper_fence_into(&mut batch.fence)?;
-        let right = leaf.right()?;
+        let bounded = O::fence_into(&leaf, &mut batch.fence)?;
+        let right = if O::HOPS { leaf.right()? } else { 0 };
         if held.is_none() {
             guard.recheck()?;
         }
@@ -442,14 +515,14 @@ impl Tree {
             let copy =
                 batch.leaf.get_or_insert_with(|| Box::new(Node::new(PageKind::Leaf, None, None)));
             **copy = guard.read()?;
-            batch.first = at;
+            batch.span = (at, n);
             n
         } else if at < n {
             crate::calc::chunk_end(at, n, FIRST_CHUNK)
         } else {
             n
         };
-        (batch.next, batch.entries) = (end, n);
+        batch.rest = (end, n);
         let copy_to = if batch.local || snapshot { at } else { end };
         leaf.slots_into(at, copy_to, &mut batch.slots)?;
         for i in at..copy_to {
@@ -460,12 +533,12 @@ impl Tree {
                 batch.copy_most,
             )?;
             let Some(ends) = self.value_of(batch, ends, &guard, with_payload, None)? else {
-                batch.next = i;
+                batch.rest = (i, n);
                 break;
             };
             batch.ends.push(ends);
             if batch.budget == 0 {
-                batch.next = i + 1;
+                batch.rest = (i + 1, n);
                 break;
             }
         }
@@ -476,12 +549,12 @@ impl Tree {
     }
     #[cold]
     #[inline(never)]
-    fn rest_of_leaf<F>(
+    fn rest_of_leaf<O: Order, F>(
         &self,
         guard: &LeafGuard<'_>,
         with_payload: bool,
         batch: &mut Batch,
-        next: &mut LineBuf<u8>,
+        next: &mut Seek<'_>,
         visit: &mut F,
     ) -> (Rest, u64)
     where
@@ -489,13 +562,13 @@ impl Tree {
     {
         let mut chunk = FIRST_CHUNK;
         let mut copied = 0;
-        while batch.next < batch.entries {
-            next.clear();
-            next.extend_from_slice(batch.get(batch.len() - 1).0);
-            next.push(0);
+        while batch.rest.0 < batch.rest.1 {
+            next.key.clear();
+            next.key.extend_from_slice(batch.get(batch.len() - 1).0);
+            O::past(&mut next.edge, |byte| next.key.push(byte));
             chunk = crate::calc::next_chunk(chunk);
             copied += 1;
-            match self.copy_chunk(guard, chunk, with_payload, batch) {
+            match self.copy_chunk::<O>(guard, chunk, with_payload, batch) {
                 Ok(()) => {}
                 Err(Stop::Refuse(e)) => return (Rest::Failed(e), copied),
                 Err(_) => return (Rest::Refused, copied),
@@ -514,7 +587,7 @@ impl Tree {
         }
         (Rest::Drained, copied)
     }
-    fn copy_chunk(
+    fn copy_chunk<O: Order>(
         &self,
         guard: &LeafGuard<'_>,
         chunk: usize,
@@ -523,28 +596,29 @@ impl Tree {
     ) -> Descent<()> {
         batch.clear();
         let leaf = NodeRef::new(guard);
-        let end = crate::calc::chunk_end(batch.next, batch.entries, chunk);
-        let mut stopped = end;
-        let from = batch.next;
-        leaf.slots_into(from, end, &mut batch.slots)?;
-        for i in from..end {
+        let owed = batch.rest;
+        let taken = O::chunk(owed, chunk);
+        let mut rest = O::after_chunk(owed, taken);
+        leaf.slots_into(taken.0, taken.1, &mut batch.slots)?;
+        for k in 0..taken.1 - taken.0 {
+            let i = O::nth(taken, k);
             let ends = leaf.entry_into(
-                (batch.slots.as_slice(), i - from),
+                (batch.slots.as_slice(), i - taken.0),
                 batch.prefix.as_slice(),
                 &mut batch.bytes,
                 batch.copy_most,
             )?;
             let Some(ends) = self.value_of(batch, ends, guard, with_payload, None)? else {
-                stopped = i;
+                rest = O::from_entry(owed, i);
                 break;
             };
             batch.ends.push(ends);
             if batch.budget == 0 {
-                stopped = i + 1;
+                rest = O::after(owed, i);
                 break;
             }
         }
-        batch.next = stopped;
+        batch.rest = rest;
         Ok(guard.recheck()?)
     }
     fn value_of<'t>(
@@ -612,11 +686,11 @@ impl Tree {
     }
 }
 impl Tree {
-    fn settle_missing<F>(
+    fn settle_missing<O: Order, F>(
         &self,
         missing: Missing,
         (frame, leaf): (u32, &LeafGuard<'_>),
-        (batch, next): (&mut Batch, &mut LineBuf<u8>),
+        (batch, next): (&mut Batch, &mut Seek<'_>),
         visit: &mut F,
     ) -> Result<Step, Error>
     where
@@ -629,11 +703,13 @@ impl Tree {
             }
             Missing::Blob(reference, kept) => {
                 let mut room = Room { bytes: &mut batch.bytes, at: 0, most: batch.most };
-                match self.blob_read(next.as_slice(), reference, kept.bytes(), &mut room) {
+                match self.blob_read(next.key.as_slice(), reference, kept.bytes(), &mut room) {
                     Ok(len) => {
-                        let step =
-                            visit(next.as_slice(), &batch.bytes.as_slice()[..len.min(batch.most)]);
-                        next.push(0);
+                        let step = visit(
+                            next.key.as_slice(),
+                            &batch.bytes.as_slice()[..len.min(batch.most)],
+                        );
+                        O::past(&mut next.edge, |byte| next.key.push(byte));
                         Ok(step)
                     }
                     Err(Stop::Refuse(e)) => Err(e),
@@ -694,20 +770,22 @@ impl Tree {
         }
         Ok(Step::Continue)
     }
-    fn visit_leaf<F>(batch: &mut Batch, visit: &mut F) -> Result<Step, Error>
+    fn visit_leaf<O: Order, F>(batch: &mut Batch, visit: &mut F) -> Result<Step, Error>
     where
         F: FnMut(&[u8], &[u8]) -> Step,
     {
-        let Batch { leaf, bytes, first, most, .. } = batch;
+        let Batch { leaf, bytes, span, most, .. } = batch;
         let Some(node) = leaf.as_deref() else { return Ok(Step::Continue) };
-        if *first >= node.len() {
+        let span = (span.0, span.1.min(node.len()));
+        if span.0 >= span.1 {
             return Ok(Step::Continue);
         }
         if !node.is_well_formed() {
             return Err(Error::Corrupt);
         }
         let prefix = node.prefix();
-        for i in *first..node.len() {
+        for k in 0..span.1 - span.0 {
+            let i = O::nth(span, k);
             bytes.clear();
             bytes.extend_from_slice(prefix);
             bytes.extend_from_slice(node.key_at(i));
@@ -781,9 +859,10 @@ fn rows_in_copy(page: &[u8], (from, to): (usize, usize), heap: usize, with_paylo
         })
     })
 }
-fn resume_at_absent(next: &mut LineBuf<u8>, batch: &Batch) {
-    next.clear();
-    next.extend_from_slice(batch.absent_key());
+fn resume_at_absent(next: &mut Seek<'_>, batch: &Batch) {
+    next.key.clear();
+    next.key.extend_from_slice(batch.absent_key());
+    next.edge = Edge::Included;
 }
 impl Tree {
     fn fault_scanned(

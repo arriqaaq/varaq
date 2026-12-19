@@ -63,6 +63,8 @@ pub struct Tree {
     scan_chunks_refused: crate::stats::Stat,
     scan_absent: crate::stats::Stat,
     scan_absent_after_skip: crate::stats::Stat,
+    scan_desc_crossings: crate::stats::Stat,
+    scan_desc_empty: crate::stats::Stat,
     reads_held: crate::stats::Stat,
     leaves_reused: crate::stats::Stat,
     leaves_redescended: crate::stats::Stat,
@@ -327,6 +329,8 @@ impl Tree {
             scan_chunks_refused: crate::stats::Stat::default(),
             scan_absent: crate::stats::Stat::default(),
             scan_absent_after_skip: crate::stats::Stat::default(),
+            scan_desc_crossings: crate::stats::Stat::default(),
+            scan_desc_empty: crate::stats::Stat::default(),
             smo_restarts: crate::stats::Stat::default(),
             yields: crate::stats::Stat::default(),
             separate_above: crate::node::SEPARATE_ABOVE,
@@ -1650,6 +1654,8 @@ pub mod blob;
 mod insert;
 #[path = "tree/merge.rs"]
 mod merge;
+#[path = "tree/order.rs"]
+pub mod order;
 #[path = "tree/remove.rs"]
 mod remove;
 #[path = "tree/scan.rs"]
@@ -1798,6 +1804,10 @@ impl Tree {
     #[must_use]
     pub fn scan_absent_resumes(&self) -> (u64, u64) {
         (self.scan_absent.get(), self.scan_absent_after_skip.get())
+    }
+    #[must_use]
+    pub fn scan_desc_crossings(&self) -> (u64, u64) {
+        (self.scan_desc_crossings.get(), self.scan_desc_empty.get())
     }
     #[must_use]
     pub fn leaves_reused(&self) -> (u64, u64) {

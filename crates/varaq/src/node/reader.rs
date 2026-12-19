@@ -371,6 +371,16 @@ impl<'g, 'a, const W: usize> NodeRef<'g, 'a, W> {
         }
         Ok(true)
     }
+    pub fn lower_fence_into(&self, out: &mut crate::linebuf::LineBuf<u8>) -> Optimistic<bool> {
+        let fence = self.fence(offsets::LOWER_FENCE)?;
+        out.clear();
+        let Some((at, len)) = fence else { return Ok(false) };
+        out.resize(len);
+        if len > 0 {
+            self.guard.peek(at, out.as_mut_slice())?;
+        }
+        Ok(true)
+    }
     pub fn payload_at(&self, i: usize, out: &mut [u8]) -> Optimistic<usize> {
         let (at, key_len, payload_len, _, _) = self.slot(i)?;
         let take = payload_len.min(out.len());

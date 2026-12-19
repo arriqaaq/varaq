@@ -60,7 +60,10 @@ impl Node {
             Some((0, false)) => Some(1),
             _ => None,
         };
-        for at in skewed.into_iter().chain(core::iter::once_with(balanced)) {
+        let forced = None;
+        for at in
+            forced.into_iter().chain(skewed).chain(core::iter::once_with(balanced)).chain(Some(1))
+        {
             if let Some(found) = try_at(at) {
                 return Some(found);
             }
