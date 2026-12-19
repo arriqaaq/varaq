@@ -109,6 +109,13 @@ pub fn descriptor() -> String {
         "fence_encoding = \"offset 0 and len 0: unbounded, no key; any other fence: a key of len \
          bytes at offset, the empty key included, offset at least {HEADER_BYTES}\"",
     );
+    let _ = writeln!(
+        out,
+        "entry_bound = \"a key at most {} bytes; a leaf or inner entry's key and payload at most \
+         {} bytes\"",
+        crate::node::KEY_MOST,
+        crate::node::ENTRY_MOST,
+    );
     for f in fields() {
         let _ = writeln!(out, "field {} offset {} width {}", f.name, f.offset, f.width);
     }

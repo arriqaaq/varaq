@@ -81,6 +81,8 @@ pub enum Error {
     Full { capacity: usize },
     #[error("the entry does not fit in an empty node")]
     EntryTooLarge,
+    #[error("a key of {len} bytes is longer than the {most} a tree stores")]
+    KeyTooLarge { len: usize, most: usize },
     #[error("a commit names {named} dependencies; its record can name 65535")]
     TooManyDependencies { named: usize },
     #[error("an operation retried {attempts} times without making progress")]
@@ -186,7 +188,9 @@ impl Error {
                     Class::StoreFull
                 }
             }
-            Self::EntryTooLarge | Self::TooManyDependencies { .. } => Class::TooLarge,
+            Self::EntryTooLarge | Self::KeyTooLarge { .. } | Self::TooManyDependencies { .. } => {
+                Class::TooLarge
+            }
             Self::Livelocked { .. } => Class::Busy,
             Self::Device { .. } | Self::FaultFailed { .. } => Class::Device,
             Self::ReservedPageId

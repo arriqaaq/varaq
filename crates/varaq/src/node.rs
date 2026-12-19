@@ -5,20 +5,37 @@ pub(crate) const HEADER_BYTES: usize = 48 + 4 * HINT_COUNT;
 pub(crate) const HINT_COUNT: usize = 16;
 pub const DATA_BYTES: usize = PAGE_SIZE - HEADER_BYTES;
 pub const SEPARATE_ABOVE: usize = DATA_BYTES / 8;
+pub const ENTRY_MOST: usize = (DATA_BYTES - 2 * SLOT_BYTES) / 4;
+pub const KEY_MOST: usize = ENTRY_MOST - blob::PAYLOAD_MOST;
+#[inline]
+pub const fn admit_key(len: usize) -> Result<(), crate::Error> {
+    if len > KEY_MOST { Err(crate::Error::KeyTooLarge { len, most: KEY_MOST }) } else { Ok(()) }
+}
+const _: () = assert!(2 * KEY_MOST + 2 * (ENTRY_MOST + SLOT_BYTES) <= DATA_BYTES);
+const _: () = assert!(KEY_MOST + 8 <= ENTRY_MOST);
+const _: () = assert!(KEY_MOST + separated::PAYLOAD_MOST <= ENTRY_MOST);
+const _: () = assert!(KEY_MOST <= u16::MAX as usize);
 #[must_use]
 pub fn separates(line: usize, key_len: usize, value_len: usize) -> bool {
-    let Some(entry) = key_len.checked_add(value_len).and_then(|n| n.checked_add(SLOT_BYTES)) else {
+    let Some(pair) = key_len.checked_add(value_len) else {
         return false;
     };
-    entry > line && value_len >= line / 2 && entry <= DATA_BYTES
+    let Some(entry) = pair.checked_add(SLOT_BYTES) else {
+        return false;
+    };
+    let by_line = entry > line && value_len >= line / 2;
+    let by_bound = pair > ENTRY_MOST && key_len <= KEY_MOST;
+    (by_line || by_bound) && entry <= DATA_BYTES
 }
 pub const SLOT_BYTES: usize = 12;
 #[must_use]
 pub fn kept_inline(line: usize, key_len: usize, value_len: usize) -> bool {
-    key_len
-        .checked_add(value_len)
-        .and_then(|n| n.checked_add(SLOT_BYTES))
-        .is_some_and(|entry| entry <= line && entry <= DATA_BYTES)
+    key_len.checked_add(value_len).is_some_and(|pair| {
+        pair <= ENTRY_MOST
+            && pair
+                .checked_add(SLOT_BYTES)
+                .is_some_and(|entry| entry <= line && entry <= DATA_BYTES)
+    })
 }
 pub mod offsets {
     pub const CHECKSUM: usize = 0;
@@ -628,9 +645,14 @@ impl Node {
     }
     fn fence(&self, f: Fence) -> Option<&[u8]> {
         let Some(extent) = fence_extent(f.offset as usize, f.len as usize, PAGE_SIZE) else {
-            panic!("a fence outside the page: {f:?}");
+            Self::a_fence_outside_the_page(f)
         };
         extent.map(|(at, len)| &self.data[at - HEADER_BYTES..at - HEADER_BYTES + len])
+    }
+    #[cold]
+    #[inline(never)]
+    fn a_fence_outside_the_page(f: Fence) -> ! {
+        panic!("a fence outside the page: {f:?}");
     }
     pub(crate) fn rel(offset: u16) -> usize {
         offset as usize - HEADER_BYTES

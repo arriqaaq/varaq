@@ -423,11 +423,9 @@ pub struct UndoPart<'a> {
     pub before: Option<&'a [u8]>,
 }
 pub fn undo_part_len(undo: &UndoPart<'_>) -> Result<usize, Error> {
+    crate::node::admit_key(undo.key.len())?;
     let before = undo.before.map_or(0, <[u8]>::len);
-    if undo.key.len() > usize::from(u16::MAX)
-        || before > usize::from(u16::MAX)
-        || undo.head.len() != UNDO_HEAD_BYTES
-    {
+    if before > usize::from(u16::MAX) || undo.head.len() != UNDO_HEAD_BYTES {
         return Err(Error::Corrupt);
     }
     Ok(UNDO_PREFIX_BYTES + undo.key.len() + before)
@@ -452,6 +450,9 @@ pub fn read_undo_part(bytes: &[u8]) -> Result<(UndoPart<'_>, usize), Error> {
     let prefix = bytes.get(..UNDO_PREFIX_BYTES).ok_or(Error::Corrupt)?;
     let flags = prefix[0];
     let key_len = usize::from(u16::from_le_bytes([prefix[1], prefix[2]]));
+    if crate::node::admit_key(key_len).is_err() {
+        return Err(Error::Corrupt);
+    }
     let before_len = usize::from(u16::from_le_bytes([prefix[3], prefix[4]]));
     if flags & !UNDO_HAS_BEFORE != 0 || (before_len != 0 && flags & UNDO_HAS_BEFORE == 0) {
         return Err(Error::Corrupt);

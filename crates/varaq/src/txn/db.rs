@@ -51,6 +51,7 @@ fn paced_rings(workers: usize) -> Box<[crate::sync::Padded<PacedRing>]> {
         })
         .collect()
 }
+use crate::tree::order::{Asc, Desc, Edge, Order};
 use crate::tree::scan::Local;
 use crate::txn::clock::Clock;
 use crate::txn::commits::Commits;
@@ -1367,7 +1368,9 @@ impl<'a> Transaction<'a> {
     {
         let _bound = self.as_worker();
         let mut seen = Dependencies::default();
-        let scanned = self.db.scan_from(self.reader(), &mut seen, from, skip, limit, true, visit);
+        let from = (from, Edge::Included);
+        let scanned =
+            self.db.scan_from::<Asc, F>(self.reader(), &mut seen, from, skip, limit, true, visit);
         self.settle(seen);
         scanned
     }
@@ -1383,9 +1386,75 @@ impl<'a> Transaction<'a> {
     {
         let _bound = self.as_worker();
         let mut seen = Dependencies::default();
+        let from = (from, Edge::Included);
+        let scanned = self.db.scan_from::<Asc, _>(
+            self.reader(),
+            &mut seen,
+            from,
+            skip,
+            limit,
+            false,
+            |key, _| visit(key),
+        );
+        self.settle(seen);
+        scanned
+    }
+    pub fn scan_desc<F>(&self, upto: core::ops::Bound<&[u8]>, visit: F) -> Result<(), Error>
+    where
+        F: FnMut(&[u8], &[u8]) -> Step,
+    {
+        self.scan_limit_desc(upto, usize::MAX, visit)
+    }
+    pub fn scan_limit_desc<F>(
+        &self,
+        upto: core::ops::Bound<&[u8]>,
+        limit: usize,
+        visit: F,
+    ) -> Result<(), Error>
+    where
+        F: FnMut(&[u8], &[u8]) -> Step,
+    {
+        self.scan_skipping_desc(upto, 0, limit, visit)
+    }
+    pub fn scan_skipping_desc<F>(
+        &self,
+        upto: core::ops::Bound<&[u8]>,
+        skip: usize,
+        limit: usize,
+        visit: F,
+    ) -> Result<(), Error>
+    where
+        F: FnMut(&[u8], &[u8]) -> Step,
+    {
+        let _bound = self.as_worker();
+        let mut seen = Dependencies::default();
+        let upto = Edge::of(upto);
         let scanned =
-            self.db
-                .scan_from(self.reader(), &mut seen, from, skip, limit, false, |key, _| visit(key));
+            self.db.scan_from::<Desc, F>(self.reader(), &mut seen, upto, skip, limit, true, visit);
+        self.settle(seen);
+        scanned
+    }
+    pub fn scan_keys_desc<F>(
+        &self,
+        upto: core::ops::Bound<&[u8]>,
+        skip: usize,
+        limit: usize,
+        mut visit: F,
+    ) -> Result<(), Error>
+    where
+        F: FnMut(&[u8]) -> Step,
+    {
+        let _bound = self.as_worker();
+        let mut seen = Dependencies::default();
+        let scanned = self.db.scan_from::<Desc, _>(
+            self.reader(),
+            &mut seen,
+            Edge::of(upto),
+            skip,
+            limit,
+            false,
+            |key, _| visit(key),
+        );
         self.settle(seen);
         scanned
     }
@@ -1745,13 +1814,13 @@ impl Db {
     where
         F: FnMut(&[u8], &[u8]) -> Step,
     {
-        self.scan_from(reader, deps, from, 0, limit, true, visit)
+        self.scan_from::<Asc, F>(reader, deps, (from, Edge::Included), 0, limit, true, visit)
     }
-    pub(crate) fn scan_from<F>(
+    pub(crate) fn scan_from<O: Order, F>(
         &self,
         reader: Reader,
         deps: &mut Dependencies,
-        from: &[u8],
+        (from, edge): (&[u8], Edge),
         skip: usize,
         limit: usize,
         values: bool,
@@ -1771,6 +1840,7 @@ impl Db {
         let ScanBuffers { from: resume, next } = &mut lent.0;
         resume.clear();
         resume.extend_from_slice(from);
+        let (mut resume_edge, mut next_edge) = (edge, Edge::Included);
         let mut decided = Tally(0, &self.scan_rows_decided);
         let mut resolved = Tally(0, &self.scan_rows_resolved);
         let mut walks: u32 = 0;
@@ -1829,12 +1899,16 @@ impl Db {
             };
             if heads {
                 let most = tuple::CHAINED_HEADER_BYTES + 1;
-                self.tree.scan_local(resume, most, |key, local| match local {
+                let from = (resume.as_slice(), resume_edge);
+                self.tree.scan_local_ordered::<O, _>(from, most, |key, local| match local {
                     Local::Inline(b) => decide(key, b, b.len() < most, None),
                     Local::Separated(b) => decide(key, b, false, None),
                 })?;
             } else {
-                self.tree.scan(resume, |key, stored| decide(key, stored, true, Some(stored)))?;
+                let from = (resume.as_slice(), resume_edge);
+                self.tree.scan_ordered::<O, _>(from, |key, stored| {
+                    decide(key, stored, true, Some(stored))
+                })?;
             }
             if let Some(e) = refused {
                 return Err(e);
@@ -1871,12 +1945,13 @@ impl Db {
                     }
                 }
             }
-            next.push(0);
+            O::past(&mut next_edge, |byte| next.push(byte));
             walks = walks.saturating_add(1);
-            if next.as_slice() <= resume.as_slice() {
+            if !O::advanced((next.as_slice(), next_edge), (resume.as_slice(), resume_edge)) {
                 return Err(Error::Livelocked { attempts: walks });
             }
             core::mem::swap(resume, next);
+            core::mem::swap(&mut resume_edge, &mut next_edge);
         }
     }
 }

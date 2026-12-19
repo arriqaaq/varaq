@@ -5,6 +5,11 @@ pub fn chunk_end(next: usize, entries: usize, chunk: usize) -> usize {
 }
 #[must_use]
 #[inline]
+pub fn chunk_start(start: usize, end: usize, chunk: usize) -> usize {
+    if chunk < end - start { end - chunk } else { start }
+}
+#[must_use]
+#[inline]
 pub fn next_chunk(chunk: usize) -> usize {
     if chunk <= usize::MAX / 2 { chunk * 2 } else { usize::MAX }
 }
