@@ -228,7 +228,7 @@ impl Tree {
         undo: Option<super::TxnUndo<'_>>,
         staged: Option<super::blob::Staged>,
     ) -> Result<bool, Error> {
-        let mut refusals = super::Refusals::default();
+        let mut refusals = super::Refusals::new();
         loop {
             let kept = crate::node::separated::local_len(self.keep_local, value.len());
             let in_leaf: &[u8] = if let Some(staged) = staged {
@@ -252,13 +252,17 @@ impl Tree {
                     Ok(Attempt::Full | Attempt::Separated | Attempt::NeedsPage) => {
                         (refusals.other(), false)
                     }
-                    Err(Stop::Retry) => (refusals.retry(), true),
+                    Err(Stop::Retry) => {
+                        refusals.retry()?;
+                        (false, true)
+                    }
                     Err(Stop::Misrouted) => (refusals.other(), true),
                     Err(Stop::Refuse(e)) => return Err(e),
                 },
                 Err(Stop::Retry) => {
                     self.smo_restarts.add(1);
-                    (refusals.retry(), true)
+                    refusals.retry()?;
+                    (false, true)
                 }
                 Err(Stop::Misrouted) => {
                     self.smo_restarts.add(1);
@@ -445,7 +449,10 @@ impl Tree {
                 return Ok(false);
             }
         }
-        if self.translation.lookup(cand_sib_page).ok().flatten().is_none() {
+        let Some(cand_sib_frame) = self.translation.lookup(cand_sib_page).ok().flatten() else {
+            return Ok(false);
+        };
+        if self.pool.slot(cand_sib_frame).is_some_and(|s| s.page.is_abandoned()) {
             return Ok(false);
         }
         let mut parent_guard = parent
@@ -483,7 +490,9 @@ impl Tree {
             return Err(Stop::Retry);
         };
         let Ok(mut sib_guard) = sib_slot.page.try_exclusive() else {
-            Self::refused_by(&sib_slot.page);
+            if !sib_slot.page.is_abandoned() {
+                Self::refused_by(&sib_slot.page);
+            }
             return Err(Stop::Retry);
         };
         if !self.holds_named(sib_frame, sib_page) {
